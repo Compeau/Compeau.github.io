@@ -1,0 +1,555 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
+import {
+  clamp, damp, wrapPi, headingTo, makeObb, obbOverlap, obbCircleOverlap, obbDistance,
+} from './utils.js';
+import { groundHeightAt } from './city.js';
+
+export const TRAFFIC_DIRS = [
+  { x: 0, z: 1, angle: 0, lx: 2.9, lz: 0 },      // north
+  { x: 1, z: 0, angle: Math.PI / 2, lx: 0, lz: -2.9 }, // east
+  { x: 0, z: -1, angle: Math.PI, lx: -2.9, lz: 0 },   // south
+  { x: -1, z: 0, angle: -Math.PI / 2, lx: 0, lz: 2.9 }, // west
+];
+
+const SPECS = {
+  sedan: { L: 4.55, W: 1.86, bodyH: 0.60, cabH: 0.47, cabL: 0.44, cabZ: -0.05, wheel: 0.35 },
+  hatch: { L: 4.05, W: 1.79, bodyH: 0.57, cabH: 0.51, cabL: 0.53, cabZ: -0.11, wheel: 0.33 },
+  sport: { L: 4.35, W: 1.94, bodyH: 0.50, cabH: 0.39, cabL: 0.41, cabZ: -0.04, wheel: 0.34 },
+  van:   { L: 5.05, W: 2.02, bodyH: 1.00, cabH: 0.58, cabL: 0.56, cabZ: 0.02, wheel: 0.38 },
+  taxi:  { L: 4.55, W: 1.86, bodyH: 0.60, cabH: 0.47, cabL: 0.44, cabZ: -0.05, wheel: 0.35 },
+};
+
+const BODY_COLORS = [
+  '#c8ccce', '#e9e7e0', '#2a2e33', '#5d666d', '#9a2d2d', '#2d4f7a',
+  '#3f6b52', '#c9a26a', '#bd5a2f', '#7a8b99', '#d8d2c2', '#4b3a56',
+  '#365b63', '#8e9294', '#b33a3a',
+];
+
+let carMaterial = null;
+function getCarMaterial() {
+  if (!carMaterial) {
+    carMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true, metalness: 0.28, roughness: 0.38,
+      envMapIntensity: 0.9,
+    });
+  }
+  return carMaterial;
+}
+
+function paintGeo(geo, color) {
+  const c = new THREE.Color(color);
+  const n = geo.attributes.position.count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return geo;
+}
+
+function box(w, h, d, x, y, z, color, rx = 0, ry = 0, rz = 0) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  if (rx) g.rotateX(rx);
+  if (ry) g.rotateY(ry);
+  if (rz) g.rotateZ(rz);
+  g.translate(x, y, z);
+  return paintGeo(g, color);
+}
+
+function wheelGeo(x, z, r, width) {
+  const tire = new THREE.CylinderGeometry(r, r, width, 12);
+  tire.rotateZ(Math.PI / 2);
+  tire.translate(x, r, z);
+  paintGeo(tire, '#16181a');
+
+  const hub = new THREE.CylinderGeometry(r * 0.55, r * 0.55, width + 0.035, 10);
+  hub.rotateZ(Math.PI / 2);
+  hub.translate(x, r, z);
+  paintGeo(hub, '#9ba0a3');
+
+  return [tire, hub];
+}
+
+export function createCarMesh(type, bodyColor) {
+  const s = SPECS[type] || SPECS.sedan;
+  const W = s.W, L = s.L;
+  const bottom = 0.43;
+  const bodyTop = bottom + s.bodyH;
+  const cabW = W * 0.83;
+  const cabL = L * s.cabL;
+  const cabBottom = bodyTop - 0.035;
+  const cabTop = cabBottom + s.cabH;
+  const roofY = cabTop + 0.035;
+  const glass = '#18222d';
+  const trim = '#23262a';
+  const geos = [];
+
+  // main body + hood/trunk mass
+  geos.push(box(W, s.bodyH, L, 0, bottom + s.bodyH / 2, 0, bodyColor));
+  geos.push(box(W * 0.97, 0.11, L * 0.98, 0, bodyTop + 0.02, 0, bodyColor));
+  geos.push(box(W * 0.94, 0.09, L * 0.86, 0, bottom + 0.16, 0, trim));
+
+  // cabin glass and roof
+  geos.push(box(cabW, s.cabH, cabL, 0, cabBottom + s.cabH / 2, L * s.cabZ, glass));
+  geos.push(box(cabW * 0.92, 0.07, cabL * 0.92, 0, roofY, L * s.cabZ, bodyColor));
+  // pillars
+  geos.push(box(0.07, s.cabH, 0.18, cabW / 2 - 0.01, cabBottom + s.cabH / 2, L * s.cabZ + cabL / 2 - 0.05, bodyColor));
+  geos.push(box(0.07, s.cabH, 0.18, -cabW / 2 + 0.01, cabBottom + s.cabH / 2, L * s.cabZ + cabL / 2 - 0.05, bodyColor));
+  geos.push(box(0.07, s.cabH, 0.18, cabW / 2 - 0.01, cabBottom + s.cabH / 2, L * s.cabZ - cabL / 2 + 0.05, bodyColor));
+  geos.push(box(0.07, s.cabH, 0.18, -cabW / 2 + 0.01, cabBottom + s.cabH / 2, L * s.cabZ - cabL / 2 + 0.05, bodyColor));
+
+  // bumpers
+  geos.push(box(W * 0.99, 0.17, 0.16, 0, bottom + 0.1, L / 2 + 0.02, trim));
+  geos.push(box(W * 0.99, 0.17, 0.16, 0, bottom + 0.1, -L / 2 - 0.02, trim));
+  // side mirrors
+  geos.push(box(0.14, 0.10, 0.2, W / 2 + 0.05, cabBottom + 0.12, L * s.cabZ + cabL / 2 - 0.18, bodyColor));
+  geos.push(box(0.14, 0.10, 0.2, -W / 2 - 0.05, cabBottom + 0.12, L * s.cabZ + cabL / 2 - 0.18, bodyColor));
+
+  // lights
+  const lightY = bottom + s.bodyH * 0.62;
+  const lightZ = L / 2 + 0.035;
+  geos.push(box(0.34, 0.12, 0.06, W * 0.31, lightY, lightZ, '#fff2c4'));
+  geos.push(box(0.34, 0.12, 0.06, -W * 0.31, lightY, lightZ, '#fff2c4'));
+  geos.push(box(0.3, 0.12, 0.06, W * 0.31, lightY, -lightZ, '#e63628'));
+  geos.push(box(0.3, 0.12, 0.06, -W * 0.31, lightY, -lightZ, '#e63628'));
+  // plates
+  geos.push(box(0.44, 0.12, 0.02, 0, bottom + 0.17, L / 2 + 0.11, '#e8e6dc'));
+  geos.push(box(0.44, 0.12, 0.02, 0, bottom + 0.17, -L / 2 - 0.11, '#e8e6dc'));
+
+  // wheels
+  const wheelZ = L * 0.31;
+  const wheelX = W / 2 - 0.04;
+  for (const wz of [wheelZ, -wheelZ]) {
+    for (const wx of [wheelX, -wheelX]) {
+      geos.push(...wheelGeo(wx, wz, s.wheel, 0.25));
+    }
+  }
+
+  if (type === 'taxi') {
+    geos.push(box(0.56, 0.17, 0.3, 0, roofY + 0.16, L * s.cabZ, '#fff0b5'));
+    geos.push(box(W + 0.015, 0.06, L * 0.72, 0, bottom + s.bodyH - 0.18, 0, '#2b2b2b'));
+  }
+  if (type === 'van') {
+    geos.push(box(W * 0.86, 0.06, L * 0.34, 0, roofY + 0.1, -L * 0.18, '#9a9d9c'));
+  }
+
+  const geo = mergeGeometries(geos, false);
+  const mesh = new THREE.Mesh(geo, getCarMaterial());
+  mesh.castShadow = true;
+  mesh.receiveShadow = false;
+  return { mesh, halfW: W / 2, halfL: L / 2 };
+}
+
+function lanePoint(i, j, dir) {
+  const d = TRAFFIC_DIRS[dir];
+  return { x: i * 52 + d.lx, z: j * 52 + d.lz };
+}
+
+export class Car {
+  constructor(scene, { x, z, heading, type, color, mode = 'parked' }) {
+    this.scene = scene;
+    this.type = type;
+    this.color = color;
+    const { mesh, halfW, halfL } = createCarMesh(type, color);
+    this.group = new THREE.Group();
+    this.group.add(mesh);
+    this.body = mesh;
+    scene.add(this.group);
+
+    this.x = x;
+    this.z = z;
+    this.heading = heading;
+    this.vx = 0;
+    this.vz = 0;
+    this.speed = 0;
+    this.steer = 0;
+    this.halfW = halfW;
+    this.halfL = halfL;
+    this.mode = mode;
+    this.roll = 0;
+    this.pitch = 0;
+
+    this.dir = 0;
+    this.nodeI = 0;
+    this.nodeJ = 0;
+    this.targetX = x;
+    this.targetZ = z;
+    this.baseSpeed = 9;
+
+    this.sync();
+  }
+
+  sync() {
+    this.group.position.set(this.x, groundHeightAt(this.x, this.z) + 0.015, this.z);
+    this.group.rotation.y = this.heading;
+    this.body.rotation.z = this.roll;
+    this.body.rotation.x = this.pitch;
+  }
+
+  setPose(x, z, heading) {
+    this.x = x;
+    this.z = z;
+    this.heading = heading;
+    this.vx = 0;
+    this.vz = 0;
+    this.speed = 0;
+    this.sync();
+  }
+
+  get obb() {
+    return makeObb(this.x, this.z, this.heading, this.halfW, this.halfL);
+  }
+
+  /* ---------------------------------------------------------------- */
+  updateTraffic(dt, world) {
+    if (this.mode !== 'traffic') return;
+
+    const dxT = this.targetX - this.x;
+    const dzT = this.targetZ - this.z;
+    const distT = Math.hypot(dxT, dzT);
+
+    let wanted = this.baseSpeed;
+    if (distT < 21) wanted = Math.min(wanted, 4.4 + distT * 0.16);
+
+    // keep distance from things ahead
+    const fx = Math.sin(this.heading);
+    const fz = Math.cos(this.heading);
+    const rx = Math.cos(this.heading);
+    const rz = -Math.sin(this.heading);
+
+    if (world.playerOnFoot) {
+      const px = world.playerOnFoot.x - this.x;
+      const pz = world.playerOnFoot.z - this.z;
+      const ahead = px * fx + pz * fz;
+      const side = px * rx + pz * rz;
+      if (ahead > 0 && ahead < 10 && Math.abs(side) < 1.7) wanted = 0;
+    }
+
+    for (const other of world.cars) {
+      if (other === this) continue;
+      if (other.mode === 'driving') {
+        // treat the player's car as solid
+      }
+      const dx = other.x - this.x;
+      const dz = other.z - this.z;
+      if (Math.abs(dx) > 13 || Math.abs(dz) > 13) continue;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0.5) continue;
+      const side = dx * rx + dz * rz;
+      const clearance = other.mode === 'parked' ? 1.25 : 2.35;
+      if (ahead < 10.5 && Math.abs(side) < clearance) {
+        wanted = Math.min(wanted, ahead < 5.5 ? 0 : (ahead - 5.5) * 1.6);
+      }
+    }
+
+    if (this.speed < wanted) this.speed = Math.min(wanted, this.speed + 4.2 * dt);
+    else this.speed = Math.max(wanted, this.speed - 13 * dt);
+
+    const desired = headingTo(this.x, this.z, this.targetX, this.targetZ);
+    const diff = wrapPi(desired - this.heading);
+    const maxTurn = (1.1 + 3.2 / (this.speed + 1.2)) * dt;
+    this.heading += clamp(diff, -maxTurn, maxTurn);
+
+    this.x += Math.sin(this.heading) * this.speed * dt;
+    this.z += Math.cos(this.heading) * this.speed * dt;
+    this.roll = damp(this.roll, clamp(diff, -1, 1) * 0.035 * clamp(this.speed / 10, 0, 1), 4, dt);
+
+    if (distT < 4.4) this.chooseNext();
+
+    this.sync();
+  }
+
+  chooseNext() {
+    const straight = this.dir;
+    const right = (this.dir + 1) % 4;
+    const left = (this.dir + 3) % 4;
+    const options = [];
+    const push = (dir, weight) => {
+      const ni = this.nodeI + TRAFFIC_DIRS[dir].x;
+      const nj = this.nodeJ + TRAFFIC_DIRS[dir].z;
+      if (ni < -3 || ni > 3 || nj < -3 || nj > 3) return;
+      options.push({ dir, ni, nj, weight });
+    };
+    push(straight, 0.56);
+    push(right, 0.25);
+    push(left, 0.19);
+
+    if (!options.length) {
+      this.dir = (this.dir + 2) % 4;
+      const ni = this.nodeI + TRAFFIC_DIRS[this.dir].x;
+      const nj = this.nodeJ + TRAFFIC_DIRS[this.dir].z;
+      this.nodeI = clamp(ni, -3, 3);
+      this.nodeJ = clamp(nj, -3, 3);
+    } else {
+      let total = options.reduce((s, o) => s + o.weight, 0);
+      let r = Math.random() * total;
+      let chosen = options[0];
+      for (const o of options) {
+        r -= o.weight;
+        if (r <= 0) { chosen = o; break; }
+      }
+      this.dir = chosen.dir;
+      this.nodeI = chosen.ni;
+      this.nodeJ = chosen.nj;
+    }
+    const p = lanePoint(this.nodeI, this.nodeJ, this.dir);
+    this.targetX = p.x;
+    this.targetZ = p.z;
+  }
+
+  /* ---------------------------------------------------------------- */
+  updatePlayer(dt, input, world) {
+    if (this.mode !== 'driving') return;
+
+    const throttle = input.throttle;
+    const targetSteer = input.steer;
+    const handbrake = input.handbrake;
+
+    this.steer = damp(this.steer, targetSteer, 7.5, dt);
+
+    const fx = Math.sin(this.heading);
+    const fz = Math.cos(this.heading);
+    const rx = Math.cos(this.heading);
+    const rz = -Math.sin(this.heading);
+    let vForward = this.vx * fx + this.vz * fz;
+    let vSide = this.vx * rx + this.vz * rz;
+
+    // engine / brakes
+    if (throttle > 0) {
+      const force = vForward < 0 ? 18 : 11.5 * (1 - clamp(vForward / 30, 0, 0.86));
+      this.vx += fx * force * dt;
+      this.vz += fz * force * dt;
+    } else if (throttle < 0) {
+      if (vForward > 0.7) {
+        this.vx -= fx * 20 * dt;
+        this.vz -= fz * 20 * dt;
+      } else {
+        const force = vForward > -7 ? 7 : 0;
+        this.vx -= fx * force * dt;
+        this.vz -= fz * force * dt;
+      }
+    }
+
+    // drag
+    const drag = handbrake ? 1.45 : 0.42;
+    const dragFactor = Math.exp(-drag * dt);
+    this.vx *= dragFactor;
+    this.vz *= dragFactor;
+
+    // lateral grip (handbrake lets the rear slide)
+    vForward = this.vx * fx + this.vz * fz;
+    vSide = this.vx * rx + this.vz * rz;
+    const grip = handbrake ? 1.1 : 7.2;
+    vSide *= Math.exp(-grip * dt);
+    this.vx = fx * vForward + rx * vSide;
+    this.vz = fz * vForward + rz * vSide;
+
+    // cap speed
+    const maxForward = 30;
+    const maxReverse = 8;
+    vForward = this.vx * fx + this.vz * fz;
+    if (vForward > maxForward) {
+      const over = vForward - maxForward;
+      this.vx -= fx * over; this.vz -= fz * over;
+    } else if (vForward < -maxReverse) {
+      const over = vForward + maxReverse;
+      this.vx -= fx * over; this.vz -= fz * over;
+    }
+
+    // steering
+    vForward = this.vx * fx + this.vz * fz;
+    const dirSign = vForward < -0.2 ? -1 : 1;
+    const speedAbs = Math.abs(vForward);
+    const yawRate = -this.steer * 2.6 * clamp(speedAbs / 2.5, 0, 1) / (1 + speedAbs * 0.075) * dirSign;
+    const oldHeading = this.heading;
+    this.heading += yawRate * dt;
+    if (this.collidesAt(this.x, this.z, this.heading, world)) {
+      this.heading = oldHeading;
+      this.vx *= 0.7;
+      this.vz *= 0.7;
+    }
+
+    // integrate with axis-separated collision
+    const oldX = this.x;
+    const oldZ = this.z;
+    this.x += this.vx * dt;
+    if (this.collidesAt(this.x, this.z, this.heading, world)) {
+      this.x = oldX;
+      this.vx *= -0.12;
+    }
+    this.z += this.vz * dt;
+    if (this.collidesAt(this.x, this.z, this.heading, world)) {
+      this.z = oldZ;
+      this.vz *= -0.12;
+    }
+
+    this.x = clamp(this.x, -162, 162);
+    this.z = clamp(this.z, -162, 162);
+
+    vForward = this.vx * fx + this.vz * fz;
+    this.speed = vForward;
+
+    const lean = clamp(this.steer * speedAbs * 0.012, -0.07, 0.07);
+    this.roll = damp(this.roll, -lean, 5, dt);
+    const accelPitch = throttle > 0 ? -0.012 : throttle < 0 ? 0.016 : 0;
+    this.pitch = damp(this.pitch, accelPitch * clamp(speedAbs / 8, 0, 1), 4, dt);
+    this.sync();
+  }
+
+  collidesAt(x, z, heading, world) {
+    if (Math.abs(x) > 163.5 || Math.abs(z) > 163.5) return true;
+    const me = makeObb(x, z, heading, this.halfW, this.halfL);
+
+    for (const b of world.buildings) {
+      if (x + 10 < b.minX || x - 10 > b.maxX || z + 10 < b.minZ || z - 10 > b.maxZ) continue;
+      const box = makeObb(
+        (b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2, 0,
+        (b.maxX - b.minX) / 2, (b.maxZ - b.minZ) / 2
+      );
+      if (obbOverlap(me, box)) return true;
+    }
+
+    for (const other of world.cars) {
+      if (other === this || other.mode === 'driving') continue;
+      if (Math.abs(other.x - x) > 6 || Math.abs(other.z - z) > 6) continue;
+      if (obbOverlap(me, other.obb)) return true;
+    }
+
+    for (const o of world.obstacles) {
+      if (Math.abs(o.x - x) > 4 || Math.abs(o.z - z) > 4) continue;
+      if (obbCircleOverlap(me, o.x, o.z, o.r + 0.05)) return true;
+    }
+    return false;
+  }
+
+  resetToRoad() {
+    const rx = Math.round(this.x / 52) * 52;
+    const rz = Math.round(this.z / 52) * 52;
+    if (Math.abs(this.x - rx) <= Math.abs(this.z - rz)) {
+      const north = Math.cos(this.heading) >= 0;
+      this.x = rx + (north ? 2.9 : -2.9);
+      this.heading = north ? 0 : Math.PI;
+    } else {
+      const east = Math.sin(this.heading) >= 0;
+      this.z = rz + (east ? -2.9 : 2.9);
+      this.heading = east ? Math.PI / 2 : -Math.PI / 2;
+    }
+    this.vx = 0;
+    this.vz = 0;
+    this.speed = 0;
+    this.steer = 0;
+    this.roll = 0;
+    this.pitch = 0;
+    this.sync();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Spawning                                                          */
+/* ------------------------------------------------------------------ */
+
+export function spawnParkedCars(scene, rng, blocks, avoid) {
+  const cars = [];
+  const types = ['sedan', 'sedan', 'sedan', 'hatch', 'hatch', 'sport', 'van', 'taxi'];
+
+  for (const block of blocks) {
+    const edges = [];
+    const edgeCount = rng.chance(0.7) ? 1 : 2;
+    const pool = [0, 1, 2, 3];
+    for (let i = 0; i < edgeCount; i++) {
+      const e = pool.splice(rng.int(0, pool.length - 1), 1)[0];
+      edges.push(e);
+    }
+
+    for (const edge of edges) {
+      const count = rng.chance(0.18) ? 2 : 1;
+      const used = [];
+      for (let i = 0; i < count; i++) {
+        let t = rng.range(-12.5, 12.5);
+        let guard = 0;
+        while (used.some((u) => Math.abs(u - t) < 6.5) && guard++ < 12) {
+          t = rng.range(-12.5, 12.5);
+        }
+        used.push(t);
+
+        const off = 20.2;
+        let x = block.cx;
+        let z = block.cz;
+        let heading = 0;
+        if (edge === 0) { x += t; z += off; heading = Math.PI / 2; }       // south edge -> east
+        else if (edge === 1) { x += t; z -= off; heading = -Math.PI / 2; } // north edge -> west
+        else if (edge === 2) { x += off; z += t; heading = Math.PI; }      // east edge -> south
+        else { x -= off; z += t; heading = 0; }                            // west edge -> north
+
+        if (avoid && Math.hypot(x - avoid.x, z - avoid.z) < 3.4) continue;
+
+        const type = rng.pick(types);
+        const color = type === 'taxi' ? '#e6b33c' : rng.pick(BODY_COLORS);
+        const car = new Car(scene, { x, z, heading, type, color, mode: 'parked' });
+        cars.push(car);
+      }
+    }
+  }
+  return cars;
+}
+
+export function spawnTrafficCars(scene, rng, count, parked, avoid) {
+  const cars = [];
+  const types = ['sedan', 'sedan', 'hatch', 'sport', 'van', 'taxi'];
+  const all = () => [...parked, ...cars];
+
+  let attempts = 0;
+  while (cars.length < count && attempts < count * 80) {
+    attempts++;
+    const i = rng.int(-3, 3);
+    const j = rng.int(-3, 3);
+    const dir = rng.int(0, 3);
+    const d = TRAFFIC_DIRS[dir];
+    const ni = i + d.x;
+    const nj = j + d.z;
+    if (ni < -3 || ni > 3 || nj < -3 || nj > 3) continue;
+
+    const aim = lanePoint(i, j, dir);
+    const behind = rng.range(10, 43);
+    const x = aim.x - d.x * behind;
+    const z = aim.z - d.z * behind;
+    if (Math.abs(x) > 159 || Math.abs(z) > 159) continue;
+    if (avoid && Math.hypot(x - avoid.x, z - avoid.z) < 16) continue;
+
+    let tooClose = false;
+    for (const c of all()) {
+      if (Math.hypot(c.x - x, c.z - z) < 7.5) { tooClose = true; break; }
+    }
+    if (tooClose) continue;
+
+    const type = rng.pick(types);
+    const color = type === 'taxi' ? '#e6b33c' : rng.pick(BODY_COLORS);
+    const car = new Car(scene, { x, z, heading: d.angle, type, color, mode: 'traffic' });
+    car.dir = dir;
+    car.nodeI = i;
+    car.nodeJ = j;
+    car.targetX = aim.x;
+    car.targetZ = aim.z;
+    car.baseSpeed = rng.range(8, 12.5);
+    car.speed = car.baseSpeed * rng.range(0.4, 1);
+    car.sync();
+    cars.push(car);
+  }
+  return cars;
+}
+
+export function nearestCar(cars, x, z, maxSurfaceDist = 2.6) {
+  let best = null;
+  let bestD = maxSurfaceDist;
+  for (const car of cars) {
+    if (car.mode === 'driving') continue;
+    if (Math.abs(car.x - x) > 8 || Math.abs(car.z - z) > 8) continue;
+    const d = obbDistance(car.obb, x, z);
+    if (d < bestD) {
+      bestD = d;
+      best = car;
+    }
+  }
+  return best;
+}

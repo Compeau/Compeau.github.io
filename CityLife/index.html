@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>City Sandbox</title>
+<link rel="stylesheet" href="./styles.css" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/"
+  }
+}
+</script>
+</head>
+<body>
+  <canvas id="scene" aria-label="City sandbox game view"></canvas>
+
+  <div id="hud" class="hidden">
+    <div class="brand">
+      <span class="brand-mark"></span>
+      <span>CITY<em>LIFE</em></span>
+    </div>
+
+    <div id="minimap-wrap">
+      <canvas id="minimap" width="320" height="320"></canvas>
+      <div class="map-caption"><span class="live-dot"></span> DISTRICT 07</div>
+    </div>
+
+    <div class="hintbar" id="hintbar"></div>
+
+    <div class="prompt hidden" id="prompt">
+      <kbd>E</kbd><span id="prompt-label">DRIVE</span>
+    </div>
+
+    <div class="speedo hidden" id="speedo">
+      <div class="speedo-top">
+        <span class="speedo-state" id="speedo-state">DRIVE</span>
+        <span class="speedo-gear" id="speedo-gear">D</span>
+      </div>
+      <div class="speedo-value"><span id="speedo-value">0</span><small>KM/H</small></div>
+      <div class="speedo-track"><span id="speedo-fill"></span></div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+    <div class="vignette"></div>
+  </div>
+
+  <div id="intro">
+    <div class="intro-bg"></div>
+    <div class="intro-card">
+      <div class="kicker">A SANDBOX WITH NO GOAL</div>
+      <h1>CITY<span>LIFE</span></h1>
+      <p class="lede">Walk the streets. Take any car you like. See where the road goes.</p>
+
+      <div class="controls">
+        <div class="control-col">
+          <div class="control-title">ON FOOT</div>
+          <div class="control-row"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>Walk</span></div>
+          <div class="control-row"><kbd>SHIFT</kbd><span>Run</span></div>
+          <div class="control-row"><kbd>E</kbd><span>Enter a car</span></div>
+          <div class="control-row"><span class="mouse">DRAG</span><span>Look around</span></div>
+        </div>
+        <div class="control-col">
+          <div class="control-title">BEHIND THE WHEEL</div>
+          <div class="control-row"><kbd>W</kbd><kbd>S</kbd><span>Throttle / brake</span></div>
+          <div class="control-row"><kbd>A</kbd><kbd>D</kbd><span>Steer</span></div>
+          <div class="control-row"><kbd>SPACE</kbd><span>Handbrake</span></div>
+          <div class="control-row"><kbd>H</kbd><span>Horn</span> <kbd>E</kbd><span>Get out</span></div>
+        </div>
+      </div>
+
+      <button id="start-btn">ENTER THE CITY</button>
+      <div class="fineprint">Desktop · mouse and keyboard · headphones recommended</div>
+    </div>
+  </div>
+
+  <div id="loading">BUILDING THE CITY…</div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
