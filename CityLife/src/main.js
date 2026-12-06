@@ -85,6 +85,16 @@ let lastPointer = { x: 0, y: 0 };
 let lastDragAt = -10;
 let time = 0;
 let toastTimer = 0;
+let shake = 0;
+
+world.onImpact = (kind, intensity) => {
+  if (kind === 'car') {
+    sound.crash(intensity);
+    shake = Math.min(0.45, shake + intensity * 0.012);
+  } else {
+    shake = Math.min(0.2, shake + intensity * 0.002);
+  }
+};
 
 const $ = (id) => document.getElementById(id);
 const introEl = $('intro');
@@ -231,6 +241,14 @@ function enterCar(car) {
   car.steer = 0;
   car.roll = 0;
   car.pitch = 0;
+  car.knockTimer = 0;
+  car.knockVx = 0;
+  car.knockVz = 0;
+  car.knockSpin = 0;
+  car.hopY = 0;
+  car.hopVy = 0;
+  car.prevX = car.x;
+  car.prevZ = car.z;
   player.setVisible(false);
   mode = 'driving';
   driveYaw = 0;
@@ -249,6 +267,12 @@ function exitCar() {
   car.vx = 0;
   car.vz = 0;
   car.steer = 0;
+  car.knockTimer = 0;
+  car.knockVx = 0;
+  car.knockVz = 0;
+  car.knockSpin = 0;
+  car.hopY = 0;
+  car.hopVy = 0;
 
   let spot = null;
   for (let i = 0; i < 4; i++) {
@@ -408,6 +432,13 @@ function resolveCamera(target, desired) {
   );
 }
 
+function applyShake() {
+  if (shake <= 0.001) return;
+  camera.position.x += (Math.random() - 0.5) * shake;
+  camera.position.y += (Math.random() - 0.5) * shake * 0.7;
+  camera.position.z += (Math.random() - 0.5) * shake;
+}
+
 function updateCamera(dt) {
   let fovTarget = 62;
 
@@ -433,6 +464,7 @@ function updateCamera(dt) {
     const resolved = resolveCamera(camTarget, desiredPos);
     camPos.lerp(resolved, 1 - Math.exp(-9 * dt));
     camera.position.copy(camPos);
+    applyShake();
     camera.lookAt(camTarget.x, camTarget.y + 0.25, camTarget.z);
     fovTarget = 62 + clamp(Math.abs(car.speed) / 30, 0, 1) * 10;
   } else {
@@ -447,6 +479,7 @@ function updateCamera(dt) {
     const rate = camPos.lengthSq() === 0 ? 1 : 1 - Math.exp(-11 * dt);
     camPos.lerp(resolved, rate);
     camera.position.copy(camPos);
+    applyShake();
     camera.lookAt(target.x, target.y + 0.1, target.z);
     fovTarget = 62;
   }
@@ -484,6 +517,7 @@ function updateIdleCamera(dt) {
 /* ------------------------------------------------------------------ */
 
 function update(dt) {
+  shake = Math.max(0, shake - dt * 2.4);
   const shift = !!(keys.ShiftLeft || keys.ShiftRight);
   world.playerOnFoot = mode === 'onFoot' ? { x: player.x, z: player.z } : null;
 
@@ -510,9 +544,12 @@ function update(dt) {
   }
 
   for (const car of cars) {
-    if (car.mode === 'traffic') car.updateTraffic(dt, world);
+    if (car.mode === 'driving') continue;
+    car.tickImpact(dt, world);
+    if (car.mode === 'traffic' && car.knockTimer <= 0) car.updateTraffic(dt, world);
   }
 
+  peds.hitTest(currentCar);
   peds.update(dt);
 
   // shadow camera follows the action
@@ -571,7 +608,11 @@ function frame() {
   if (started) update(dt);
   else {
     world.playerOnFoot = { x: player.x, z: player.z };
-    for (const car of cars) if (car.mode === 'traffic') car.updateTraffic(dt, world);
+    for (const car of cars) {
+      if (car.mode === 'driving') continue;
+      car.tickImpact(dt, world);
+      if (car.mode === 'traffic' && car.knockTimer <= 0) car.updateTraffic(dt, world);
+    }
     peds.update(dt);
     updateIdleCamera(dt);
     drawMinimap();
@@ -600,6 +641,8 @@ window.__game = {
   player,
   cars,
   city,
+  peds,
+  world,
   start: startGame,
   enterCar,
   exitCar,

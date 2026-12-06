@@ -84,6 +84,47 @@ export class Sound {
     b.stop(now + 0.45);
   }
 
+  crash(intensity = 1) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const power = Math.min(1, 0.25 + intensity / 26);
+    const dur = 0.18 + power * 0.16;
+
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    const burst = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = burst.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      data[i] = (Math.random() * 2 - 1) * (1 - t) * (1 - t);
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = burst;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(640 + intensity * 26, now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.1 * power, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.master);
+    src.start(now);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(74, now);
+    osc.frequency.exponentialRampToValueAtTime(36, now + 0.2);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.06 * power, now);
+    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    osc.connect(og);
+    og.connect(this.master);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
   toggleMute() {
     this.muted = !this.muted;
     if (this.master) {

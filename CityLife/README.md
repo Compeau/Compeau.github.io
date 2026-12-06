@@ -72,6 +72,8 @@ Driving:
 - On-foot character with camera orbit, sprinting and collisions.
 - Arcade driving with acceleration, steering, handbrake slides and collisions
   against buildings, cars, trees and street furniture.
+- Impact physics: ram other cars to send them bouncing and hopping, and clip
+  pedestrians to launch them tumbling through the air. Both scale with speed.
 - Minimap, speedometer, contextual prompts and a synthesized engine/horn.
 - Everything is generated at load time — no external assets are downloaded.
 

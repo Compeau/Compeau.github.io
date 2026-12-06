@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import {
-  clamp, damp, wrapPi, headingTo, makeObb, obbOverlap, obbCircleOverlap, obbDistance,
+  clamp, damp, wrapPi, headingTo, makeObb, obbOverlap, obbCircleOverlap, obbDistance, obbRadius,
 } from './utils.js';
 import { groundHeightAt } from './city.js';
 
@@ -170,6 +170,17 @@ export class Car {
     this.roll = 0;
     this.pitch = 0;
 
+    // knockback physics used when another car rams us
+    this.knockTimer = 0;
+    this.knockVx = 0;
+    this.knockVz = 0;
+    this.knockSpin = 0;
+    this.hitCooldown = 0;
+    this.hopY = 0;
+    this.hopVy = 0;
+    this.prevX = x;
+    this.prevZ = z;
+
     this.dir = 0;
     this.nodeI = 0;
     this.nodeJ = 0;
@@ -181,7 +192,11 @@ export class Car {
   }
 
   sync() {
-    this.group.position.set(this.x, groundHeightAt(this.x, this.z) + 0.015, this.z);
+    this.group.position.set(
+      this.x,
+      groundHeightAt(this.x, this.z) + 0.015 + this.hopY,
+      this.z
+    );
     this.group.rotation.y = this.heading;
     this.body.rotation.z = this.roll;
     this.body.rotation.x = this.pitch;
@@ -190,10 +205,18 @@ export class Car {
   setPose(x, z, heading) {
     this.x = x;
     this.z = z;
+    this.prevX = x;
+    this.prevZ = z;
     this.heading = heading;
     this.vx = 0;
     this.vz = 0;
     this.speed = 0;
+    this.knockTimer = 0;
+    this.knockVx = 0;
+    this.knockVz = 0;
+    this.knockSpin = 0;
+    this.hopY = 0;
+    this.hopVy = 0;
     this.sync();
   }
 
@@ -302,6 +325,9 @@ export class Car {
   updatePlayer(dt, input, world) {
     if (this.mode !== 'driving') return;
 
+    this.prevX = this.x;
+    this.prevZ = this.z;
+
     const throttle = input.throttle;
     const targetSteer = input.steer;
     const handbrake = input.handbrake;
@@ -364,28 +390,30 @@ export class Car {
     const yawRate = -this.steer * 2.6 * clamp(speedAbs / 2.5, 0, 1) / (1 + speedAbs * 0.075) * dirSign;
     const oldHeading = this.heading;
     this.heading += yawRate * dt;
-    if (this.collidesAt(this.x, this.z, this.heading, world)) {
+    if (this.collidesAt(this.x, this.z, this.heading, world, true)) {
       this.heading = oldHeading;
       this.vx *= 0.7;
       this.vz *= 0.7;
     }
 
-    // integrate with axis-separated collision
+    // integrate with axis-separated collision (cars are handled as impacts below)
     const oldX = this.x;
     const oldZ = this.z;
     this.x += this.vx * dt;
-    if (this.collidesAt(this.x, this.z, this.heading, world)) {
+    if (this.collidesAt(this.x, this.z, this.heading, world, true)) {
       this.x = oldX;
       this.vx *= -0.12;
     }
     this.z += this.vz * dt;
-    if (this.collidesAt(this.x, this.z, this.heading, world)) {
+    if (this.collidesAt(this.x, this.z, this.heading, world, true)) {
       this.z = oldZ;
       this.vz *= -0.12;
     }
 
     this.x = clamp(this.x, -162, 162);
     this.z = clamp(this.z, -162, 162);
+
+    this.resolveCarImpacts(world);
 
     vForward = this.vx * fx + this.vz * fz;
     this.speed = vForward;
@@ -397,7 +425,151 @@ export class Car {
     this.sync();
   }
 
-  collidesAt(x, z, heading, world) {
+  /* ---------------------------------------------------------------- */
+  /*  Impact physics                                                    */
+  /* ---------------------------------------------------------------- */
+
+  /** Shove any car the player is touching. The faster the hit, the harder
+   *  the other car is launched (and the more the player's car is slowed). */
+  resolveCarImpacts(world) {
+    const me = this.obb;
+    for (const other of world.cars) {
+      if (other === this || other.mode === 'driving') continue;
+      if (Math.abs(other.x - this.x) > 9 || Math.abs(other.z - this.z) > 9) continue;
+      if (!obbOverlap(me, other.obb)) continue;
+
+      let nx = other.x - this.x;
+      let nz = other.z - this.z;
+      const dist = Math.hypot(nx, nz);
+      if (dist > 1e-4) { nx /= dist; nz /= dist; }
+      else { nx = Math.sin(this.heading); nz = Math.cos(this.heading); }
+
+      // push the struck car out of the player's body
+      const axis = { x: nx, z: nz };
+      const extent = obbRadius(me, axis) + obbRadius(other.obb, axis);
+      const depth = extent - dist;
+      if (depth > 0) {
+        other.x += nx * (depth + 0.03);
+        other.z += nz * (depth + 0.03);
+      }
+
+      if (other.hitCooldown <= 0) {
+        const closing = this.vx * nx + this.vz * nz;
+        if (closing > 0.45) {
+          const impact = clamp(closing, 0, 32);
+          const punch = impact * 1.18 + 2.4;
+          other.knockVx = nx * punch + this.vx * 0.14;
+          other.knockVz = nz * punch + this.vz * 0.14;
+          other.knockSpin = (Math.random() * 2 - 1) * (0.7 + impact * 0.09);
+          other.knockTimer = Math.max(other.knockTimer, 1.0 + impact * 0.05);
+          other.hopVy = Math.max(other.hopVy, Math.min(6.4, 1.3 + impact * 0.22));
+          other.hitCooldown = 0.32;
+          other.roll = (Math.random() * 2 - 1) * 0.05;
+          other.pitch = -0.07;
+
+          // energy transfer: the player's car loses a bit of speed
+          this.vx *= 0.88;
+          this.vz *= 0.88;
+
+          world.onImpact?.('car', impact);
+        }
+      }
+
+      other.sync();
+    }
+  }
+
+  /** Run a knocked car's slide/hop until it settles or rejoins traffic. */
+  tickImpact(dt, world) {
+    if (this.hitCooldown > 0) this.hitCooldown = Math.max(0, this.hitCooldown - dt);
+    if (this.knockTimer <= 0) return;
+
+    this.knockTimer -= dt;
+
+    this.heading += this.knockSpin * dt;
+    this.knockSpin *= Math.exp(-1.8 * dt);
+
+    this.hopVy -= 26 * dt;
+    this.hopY += this.hopVy * dt;
+    if (this.hopY <= 0) {
+      this.hopY = 0;
+      if (this.hopVy < 0) this.hopVy = 0;
+    }
+
+    const drag = Math.exp(-2.15 * dt);
+    this.knockVx *= drag;
+    this.knockVz *= drag;
+
+    const ox = this.x;
+    const oz = this.z;
+    this.x += this.knockVx * dt;
+    this.z += this.knockVz * dt;
+    if (this.collidesAt(this.x, this.z, this.heading, world)) {
+      this.x = ox;
+      this.z = oz;
+      this.knockVx *= -0.38;
+      this.knockVz *= -0.38;
+      this.knockSpin *= -0.5;
+    }
+    this.x = clamp(this.x, -162, 162);
+    this.z = clamp(this.z, -162, 162);
+
+    this.roll = damp(this.roll, 0, 4, dt);
+    this.pitch = damp(this.pitch, 0, 4, dt);
+    this.sync();
+
+    if (this.knockTimer <= 0) {
+      this.knockTimer = 0;
+      this.knockVx = 0;
+      this.knockVz = 0;
+      this.knockSpin = 0;
+      this.hopY = 0;
+      this.hopVy = 0;
+      this.roll = 0;
+      this.pitch = 0;
+      if (this.mode === 'traffic') this.resumeTraffic();
+      else this.sync();
+    }
+  }
+
+  /** Snap a knocked traffic car back onto the nearest lane. */
+  resumeTraffic() {
+    let best = 0;
+    let bestDiff = Infinity;
+    for (let d = 0; d < 4; d++) {
+      const diff = Math.abs(wrapPi(TRAFFIC_DIRS[d].angle - this.heading));
+      if (diff < bestDiff) { bestDiff = diff; best = d; }
+    }
+    const d = TRAFFIC_DIRS[best];
+    this.dir = best;
+
+    if (d.x === 0) {
+      const i = clamp(Math.round((this.x - d.lx) / 52), -3, 3);
+      let j = Math.round((this.z - d.lz) / 52) + (d.z > 0 ? 1 : -1);
+      j = clamp(j, -3, 3);
+      this.nodeI = i;
+      this.nodeJ = j;
+    } else {
+      const j = clamp(Math.round((this.z - d.lz) / 52), -3, 3);
+      let i = Math.round((this.x - d.lx) / 52) + (d.x > 0 ? 1 : -1);
+      i = clamp(i, -3, 3);
+      this.nodeI = i;
+      this.nodeJ = j;
+    }
+
+    const p = lanePoint(this.nodeI, this.nodeJ, best);
+    this.targetX = p.x;
+    this.targetZ = p.z;
+    if (Math.hypot(p.x - this.x, p.z - this.z) < 2.5) {
+      this.targetX = this.x + d.x * 52;
+      this.targetZ = this.z + d.z * 52;
+    }
+    this.heading = Math.atan2(this.targetX - this.x, this.targetZ - this.z);
+    this.speed = 0;
+    this.sync();
+  }
+
+  collidesAt(x, z, heading, world, ignoreCars = false) {
     if (Math.abs(x) > 163.5 || Math.abs(z) > 163.5) return true;
     const me = makeObb(x, z, heading, this.halfW, this.halfL);
 
@@ -410,10 +582,12 @@ export class Car {
       if (obbOverlap(me, box)) return true;
     }
 
-    for (const other of world.cars) {
-      if (other === this || other.mode === 'driving') continue;
-      if (Math.abs(other.x - x) > 6 || Math.abs(other.z - z) > 6) continue;
-      if (obbOverlap(me, other.obb)) return true;
+    if (!ignoreCars) {
+      for (const other of world.cars) {
+        if (other === this || other.mode === 'driving') continue;
+        if (Math.abs(other.x - x) > 6 || Math.abs(other.z - z) > 6) continue;
+        if (obbOverlap(me, other.obb)) return true;
+      }
     }
 
     for (const o of world.obstacles) {
@@ -441,6 +615,12 @@ export class Car {
     this.steer = 0;
     this.roll = 0;
     this.pitch = 0;
+    this.knockTimer = 0;
+    this.knockVx = 0;
+    this.knockVz = 0;
+    this.knockSpin = 0;
+    this.hopY = 0;
+    this.hopVy = 0;
     this.sync();
   }
 }

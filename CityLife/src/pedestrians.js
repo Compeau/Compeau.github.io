@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
-import { makeRng, clamp } from './utils.js';
+import { makeRng, clamp, damp, makeObb, obbCircleOverlap } from './utils.js';
 import { blockCenter } from './city.js';
 
 const SHIRTS = [
@@ -108,6 +108,18 @@ export class Pedestrians {
         scale: rng.range(0.92, 1.06),
         phase: rng.range(0, Math.PI * 2),
         x: 0, z: 0, heading: 0,
+        knocked: false,
+        resting: false,
+        bounced: false,
+        liftY: 0,
+        pivotY: 0,
+        vx: 0, vz: 0, vy: 0,
+        tumbleX: 0, tumbleZ: 0,
+        spinX: 0, spinY: 0, spinZ: 0,
+        knockTime: 0,
+        restTimer: 0,
+        restTumbleX: 0,
+        restTumbleZ: 0,
         shirt: new THREE.Color(rng.pick(SHIRTS)),
         pants: new THREE.Color(rng.pick(PANTS)),
         skin: new THREE.Color(rng.pick(SKINS)),
@@ -151,6 +163,11 @@ export class Pedestrians {
 
     this.dummy = new THREE.Object3D();
     this.dummy.rotation.order = 'YXZ';
+    this.rootDummy = new THREE.Object3D();
+    this.rootDummy.rotation.order = 'YXZ';
+    this.partDummy = new THREE.Object3D();
+    this.partDummy.rotation.order = 'YXZ';
+    this.tmpMat = new THREE.Matrix4();
     this.t = 0;
 
     // initial pose
@@ -163,10 +180,195 @@ export class Pedestrians {
     this.update(0);
   }
 
+  /* ---------------------------------------------------------------- */
+  /*  Getting hit by a car                                              */
+  /* ---------------------------------------------------------------- */
+
+  /** Sweep the car's last movement segment and launch any pedestrian it
+   *  touches. Distances/height scale with the car's speed. */
+  hitTest(car) {
+    if (!car) return;
+    const speed = Math.hypot(car.vx, car.vz);
+    if (speed < 0.5) return;
+
+    const pvx = car.prevX ?? car.x;
+    const pvz = car.prevZ ?? car.z;
+    const steps = 4;
+
+    for (let i = 0; i < this.peds.length; i++) {
+      const p = this.peds[i];
+      if (p.knocked) continue;
+
+      let hit = false;
+      for (let s = 0; s < steps && !hit; s++) {
+        const t = s / (steps - 1);
+        const cx = pvx + (car.x - pvx) * t;
+        const cz = pvz + (car.z - pvz) * t;
+        const obb = makeObb(cx, cz, car.heading, car.halfW + 0.16, car.halfL + 0.16);
+        if (obbCircleOverlap(obb, p.x, p.z, 0.36)) hit = true;
+      }
+
+      if (hit) this.launch(p, car, speed);
+    }
+  }
+
+  launch(p, car, speed) {
+    const impact = Math.min(speed, 32);
+
+    let ax = p.x - car.x;
+    let az = p.z - car.z;
+    const ad = Math.hypot(ax, az);
+    if (ad > 0.001) { ax /= ad; az /= ad; }
+    else { ax = Math.sin(car.heading); az = Math.cos(car.heading); }
+
+    let fx = car.vx;
+    let fz = car.vz;
+    const fd = Math.hypot(fx, fz);
+    if (fd > 0.001) { fx /= fd; fz /= fd; }
+    else { fx = Math.sin(car.heading); fz = Math.cos(car.heading); }
+
+    let dx = fx * 0.72 + ax * 0.42;
+    let dz = fz * 0.72 + az * 0.42;
+    const dd = Math.hypot(dx, dz) || 1;
+    dx /= dd;
+    dz /= dd;
+
+    p.knocked = true;
+    p.resting = false;
+    p.bounced = false;
+    p.liftY = 0.02;
+    p.pivotY = 1.05 * p.scale;
+    p.vy = Math.min(11.5, 2.4 + impact * 0.33);
+    p.vx = dx * (impact * 0.92 + 2.4) + (Math.random() * 2 - 1) * impact * 0.05;
+    p.vz = dz * (impact * 0.92 + 2.4) + (Math.random() * 2 - 1) * impact * 0.05;
+    p.heading = Math.atan2(dx, dz);
+    p.tumbleX = 0;
+    p.tumbleZ = 0;
+    p.spinX = (Math.random() * 2 - 1) * (2.2 + impact * 0.18);
+    p.spinY = (Math.random() * 2 - 1) * (1.2 + impact * 0.1);
+    p.spinZ = (Math.random() * 2 - 1) * (2.2 + impact * 0.18);
+    p.knockTime = 0;
+    p.restTimer = 0;
+    p.restTumbleX = 0;
+    p.restTumbleZ = 0;
+  }
+
+  updateKnocked(p, dt, i) {
+    p.knockTime += dt;
+
+    if (!p.resting) {
+      p.vy -= 24 * dt;
+      p.liftY += p.vy * dt;
+      p.x += p.vx * dt;
+      p.z += p.vz * dt;
+      p.heading += p.spinY * dt;
+      p.tumbleX += p.spinX * dt;
+      p.tumbleZ += p.spinZ * dt;
+
+      if (p.liftY <= 0) {
+        p.liftY = 0;
+        if (!p.bounced && p.vy < -3.5) {
+          p.bounced = true;
+          p.vy *= -0.32;
+          p.vx *= 0.72;
+          p.vz *= 0.72;
+          p.spinX *= 0.65;
+          p.spinY *= 0.65;
+          p.spinZ *= 0.65;
+        } else if (p.vy <= 0) {
+          p.vy = 0;
+          p.resting = true;
+          p.restTimer = 4.5;
+          p.vx *= 0.25;
+          p.vz *= 0.25;
+          p.spinX = 0;
+          p.spinY = 0;
+          p.spinZ = 0;
+          p.restTumbleX = (Math.random() < 0.5 ? 1 : -1) * (Math.PI / 2);
+          p.restTumbleZ = 0;
+        }
+      }
+    } else {
+      p.restTimer -= dt;
+      p.x += p.vx * dt;
+      p.z += p.vz * dt;
+      const f = Math.exp(-6 * dt);
+      p.vx *= f;
+      p.vz *= f;
+      p.tumbleX = damp(p.tumbleX, p.restTumbleX, 9, dt);
+      p.tumbleZ = damp(p.tumbleZ, p.restTumbleZ, 9, dt);
+      p.pivotY = damp(p.pivotY, 0.30 * p.scale, 10, dt);
+
+      if (p.restTimer <= 0) {
+        p.knocked = false;
+        p.resting = false;
+        p.bounced = false;
+        p.liftY = 0;
+        p.pivotY = 0;
+        p.vx = 0;
+        p.vz = 0;
+        p.vy = 0;
+        p.tumbleX = 0;
+        p.tumbleZ = 0;
+        p.spinX = 0;
+        p.spinY = 0;
+        p.spinZ = 0;
+        p.phase = 0;
+        return;
+      }
+    }
+
+    this.renderKnocked(p, i);
+  }
+
+  renderKnocked(p, i) {
+    const s = p.scale;
+    const baseY = 0.16;
+    const root = this.rootDummy;
+
+    root.position.set(
+      p.x,
+      p.resting ? baseY + p.pivotY : baseY + p.liftY + p.pivotY,
+      p.z
+    );
+    root.rotation.set(p.tumbleX, p.heading, p.tumbleZ);
+    root.scale.setScalar(s);
+    root.updateMatrix();
+
+    const part = this.partDummy;
+    part.scale.setScalar(1);
+
+    part.position.set(0, 0.11, 0);
+    part.rotation.set(0, 0, 0);
+    part.updateMatrix();
+    this.tmpMat.multiplyMatrices(root.matrix, part.matrix);
+    this.torso.setMatrixAt(i, this.tmpMat);
+
+    part.position.set(0, 0.63, 0);
+    part.updateMatrix();
+    this.tmpMat.multiplyMatrices(root.matrix, part.matrix);
+    this.head.setMatrixAt(i, this.tmpMat);
+    this.hair.setMatrixAt(i, this.tmpMat);
+
+    const flail = p.resting ? 0 : Math.sin(this.t * 14 + i * 1.3) * 0.55;
+    for (let l = 0; l < 2; l++) {
+      const side = l === 0 ? -1 : 1;
+      part.position.set(side * 0.125, -0.19, 0);
+      part.rotation.set(flail + (l ? 0.12 : -0.12), 0, 0);
+      part.updateMatrix();
+      this.tmpMat.multiplyMatrices(root.matrix, part.matrix);
+      this.legs.setMatrixAt(i * 2 + l, this.tmpMat);
+    }
+  }
+
   update(dt) {
     const d = this.dummy;
     for (let i = 0; i < this.peds.length; i++) {
       const p = this.peds[i];
+      if (p.knocked) {
+        this.updateKnocked(p, dt, i);
+        continue;
+      }
       if (p.speed > 0) {
         p.s += p.speed * p.dir * dt;
         p.phase += p.speed * dt * 5.4;
