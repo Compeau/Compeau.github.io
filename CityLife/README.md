@@ -58,7 +58,8 @@ Driving:
 | --- | --- |
 | `W` / `S` | Throttle / brake + reverse |
 | `A` / `D` | Steer |
-| `Space` | Handbrake |
+| `SPACE` | Turbo (hold) |
+| `Q` | Handbrake |
 | `H` | Horn |
 | `E` | Get out (the car stays where you leave it) |
 | `R` | Reset the car onto the nearest road |
@@ -66,20 +67,27 @@ Driving:
 
 ## What's in the box
 
-- A 6×6-block city with roads, crosswalks, sidewalks, parks, street lights,
-  trees, storefronts and procedurally generated buildings.
-- ~150 cars: parked cars plus live AI traffic that follows the road grid.
-- 168 pedestrians walking the sidewalks.
+- A 12×12-block city (four times the old area) with roads, crosswalks,
+  sidewalks, parks, street lights, trees, storefronts and procedurally
+  generated buildings.
+- Rolling hills: each neighbourhood sits on its own terrace, and the streets
+  between them turn into ramps you can drive, slide and jump over.
+- A big grassy park district in place of nine city blocks: lawns, tree-lined
+  footpaths, benches, flower shrubs, and a fountain pond at its centre.
+- 600 cars: parked cars plus live AI traffic that follows the road grid.
+- 672 pedestrians walking the sidewalks.
 - On-foot character with camera orbit, sprinting and collisions.
 - Arcade driving with acceleration, steering, handbrake slides and collisions
   against buildings, cars, trees and street furniture.
+- Hold `SPACE` for turbo: a much higher top speed and a harder launch.
 - Impact physics: ram other cars to send them bouncing and hopping, and clip
   pedestrians to launch them tumbling through the air. Both scale with speed.
 - Crash sounds for car impacts and a scream when a pedestrian is hit.
 - Three named, red-shirted joyriders start near you. They steal cars (including
   yours), drive aggressively, swerve, ignore traffic rules, bail out, and hunt
   for another car. Their names are random each session.
-- Minimap, speedometer, contextual prompts and a synthesized engine/horn.
+- Zoomed local minimap (five blocks across), speedometer, contextual prompts
+  and a synthesized engine/horn.
 - Everything is generated at load time — no external assets are downloaded.
 
 ## Notes

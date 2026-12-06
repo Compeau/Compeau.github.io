@@ -4,28 +4,151 @@ import { clamp, makeRng, makeCanvasTexture, lerp } from './utils.js';
 
 export const CITY = {
   pitch: 52,
-  grid: 6,
+  grid: 12,
   blockHalf: 19,
   blockSize: 38,
   roadHalf: 7,
-  nodeMin: -3,
-  nodeMax: 3,
-  limit: 164,
+  nodeMin: -6,
+  nodeMax: 6,
+  limit: 324,
   sidewalkY: 0.16,
   blockOffset: 26, // block centers are 26 + 52*k
 };
+
+const SPAWN = { x: 27.2, z: 43.4 };
 
 export function blockCenter(i) {
   return (i - (CITY.grid - 1) / 2) * CITY.pitch;
 }
 
-export function groundHeightAt(x, z) {
-  const cx = CITY.blockOffset + CITY.pitch * Math.round((x - CITY.blockOffset) / CITY.pitch);
-  const cz = CITY.blockOffset + CITY.pitch * Math.round((z - CITY.blockOffset) / CITY.pitch);
-  if (Math.abs(x - cx) <= CITY.blockHalf - 0.15 && Math.abs(z - cz) <= CITY.blockHalf - 0.15) {
-    return CITY.sidewalkY;
+/* ------------------------------------------------------------------ */
+/*  Big park                                                          */
+/* ------------------------------------------------------------------ */
+
+export const PARK = {
+  iMin: 3,
+  iMax: 5,
+  jMin: 5,
+  jMax: 7,
+  height: 0.9,
+};
+PARK.minX = blockCenter(PARK.iMin) - CITY.blockHalf;
+PARK.maxX = blockCenter(PARK.iMax) + CITY.blockHalf;
+PARK.minZ = blockCenter(PARK.jMin) - CITY.blockHalf;
+PARK.maxZ = blockCenter(PARK.jMax) + CITY.blockHalf;
+PARK.cx = (PARK.minX + PARK.maxX) / 2;
+PARK.cz = (PARK.minZ + PARK.maxZ) / 2;
+
+export function isParkBlock(i, j) {
+  return i >= PARK.iMin && i <= PARK.iMax && j >= PARK.jMin && j <= PARK.jMax;
+}
+
+export function inPark(x, z) {
+  return x >= PARK.minX && x <= PARK.maxX && z >= PARK.minZ && z <= PARK.maxZ;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Terrain                                                           */
+/* ------------------------------------------------------------------ */
+
+function smoothstep(a, b, x) {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+// One elevation per city block. Blocks stay flat (buildings, parks,
+// sidewalks) while the roads between them become ramps.
+const BLOCK_HEIGHTS = new Float32Array(CITY.grid * CITY.grid);
+for (let j = 0; j < CITY.grid; j++) {
+  for (let i = 0; i < CITY.grid; i++) {
+    if (isParkBlock(i, j)) {
+      BLOCK_HEIGHTS[i * CITY.grid + j] = PARK.height;
+      continue;
+    }
+    const cx = blockCenter(i);
+    const cz = blockCenter(j);
+    const distToSpawn = Math.hypot(cx - SPAWN.x, cz - SPAWN.z);
+    const fade = smoothstep(62, 190, distToSpawn);
+    const edge = Math.min(i, CITY.grid - 1 - i, j, CITY.grid - 1 - j);
+    const edgeFade = edge === 0 ? 0 : edge === 1 ? 0.5 : 1;
+    const raw =
+      Math.sin(cx * 0.0071 + 0.6) * Math.cos(cz * 0.0063 - 0.35) * 0.62 +
+      Math.sin((cx + cz) * 0.0043 + 1.1) * 0.42 +
+      Math.cos((cx - cz) * 0.0037 - 0.7) * 0.3;
+    BLOCK_HEIGHTS[i * CITY.grid + j] =
+      clamp(raw, -1, 1) * 7.5 * fade * edgeFade;
   }
-  return 0;
+}
+
+export function blockElevation(i, j) {
+  const bi = clamp(i, 0, CITY.grid - 1);
+  const bj = clamp(j, 0, CITY.grid - 1);
+  return BLOCK_HEIGHTS[bi * CITY.grid + bj];
+}
+
+/** Height of the ground surface, including raised sidewalks. */
+export function groundHeightAt(x, z) {
+  const rawI = Math.round((x - CITY.blockOffset) / CITY.pitch);
+  const rawJ = Math.round((z - CITY.blockOffset) / CITY.pitch);
+  const half = CITY.grid / 2;
+  if (rawI >= -half && rawI < half && rawJ >= -half && rawJ < half) {
+    const cx = CITY.blockOffset + rawI * CITY.pitch;
+    const cz = CITY.blockOffset + rawJ * CITY.pitch;
+    if (Math.abs(x - cx) <= CITY.blockHalf - 0.15 &&
+        Math.abs(z - cz) <= CITY.blockHalf - 0.15) {
+      return BLOCK_HEIGHTS[(rawI + half) * CITY.grid + (rawJ + half)] + CITY.sidewalkY;
+    }
+  }
+  return terrainHeightAt(x, z);
+}
+
+/** Height of the underlying terrain mesh (flat across each city block). */
+export function terrainHeightAt(x, z) {
+  const rawI = Math.round((x - CITY.blockOffset) / CITY.pitch);
+  const rawJ = Math.round((z - CITY.blockOffset) / CITY.pitch);
+  const half = CITY.grid / 2;
+  if (rawI >= -half && rawI < half && rawJ >= -half && rawJ < half) {
+    const cx = CITY.blockOffset + rawI * CITY.pitch;
+    const cz = CITY.blockOffset + rawJ * CITY.pitch;
+    if (Math.abs(x - cx) <= CITY.blockHalf &&
+        Math.abs(z - cz) <= CITY.blockHalf) {
+      return BLOCK_HEIGHTS[(rawI + half) * CITY.grid + (rawJ + half)];
+    }
+  }
+
+  // Roads: ramp between the block elevations on either side. The full
+  // height difference is spread across the 14 m road gap, so streets become
+  // proper hills instead of flat trenches between terraces.
+  const cx = CITY.blockOffset + rawI * CITY.pitch;
+  const cz = CITY.blockOffset + rawJ * CITY.pitch;
+  const dx = x - cx;
+  const dz = z - cz;
+  const inX = Math.abs(dx) <= CITY.blockHalf;
+  const inZ = Math.abs(dz) <= CITY.blockHalf;
+
+  const H = (kx, kz) => {
+    const i = clamp(kx + half, 0, CITY.grid - 1);
+    const j = clamp(kz + half, 0, CITY.grid - 1);
+    return BLOCK_HEIGHTS[i * CITY.grid + j];
+  };
+
+  const sx = dx >= 0 ? 1 : -1;
+  const sz = dz >= 0 ? 1 : -1;
+  const tx = clamp((Math.abs(dx) - CITY.blockHalf) / (CITY.pitch - CITY.blockHalf * 2), 0, 1);
+  const tz = clamp((Math.abs(dz) - CITY.blockHalf) / (CITY.pitch - CITY.blockHalf * 2), 0, 1);
+
+  if (!inX && !inZ) {
+    const h00 = H(rawI, rawJ);
+    const h10 = H(rawI + sx, rawJ);
+    const h01 = H(rawI, rawJ + sz);
+    const h11 = H(rawI + sx, rawJ + sz);
+    return (h00 * (1 - tx) + h10 * tx) * (1 - tz) +
+           (h01 * (1 - tx) + h11 * tx) * tz;
+  }
+  if (!inX) {
+    return H(rawI, rawJ) * (1 - tx) + H(rawI + sx, rawJ) * tx;
+  }
+  return H(rawI, rawJ) * (1 - tz) + H(rawI, rawJ + sz) * tz;
 }
 
 /* ------------------------------------------------------------------ */
@@ -276,11 +399,17 @@ function sidewalkBox(w, h, d) {
   return g;
 }
 
-function quad(w, l, x, z, color, rotY = 0, y = 0.016) {
-  const g = new THREE.PlaneGeometry(w, l);
+function quad(w, l, x, z, color, rotY = 0, y = 0.018) {
+  const g = new THREE.PlaneGeometry(w, l, 1, 1);
   g.rotateX(-Math.PI / 2);
   if (rotY) g.rotateY(rotY);
-  g.translate(x, y, z);
+  g.translate(x, 0, z);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setY(i, terrainHeightAt(pos.getX(i), pos.getZ(i)) + y);
+  }
+  pos.needsUpdate = true;
+  g.computeVertexNormals();
   return paint(g, color);
 }
 
@@ -321,7 +450,7 @@ export function buildAtmosphere(scene, renderer) {
   skyTex.mapping = THREE.EquirectangularReflectionMapping;
   scene.environment = skyTex;
 
-  scene.fog = new THREE.Fog(0xcbd5d6, 95, 470);
+  scene.fog = new THREE.Fog(0xcbd5d6, 150, 1000);
 
   const hemi = new THREE.HemisphereLight(0xbcd8ff, 0x8e7a60, 1.25);
   scene.add(hemi);
@@ -340,7 +469,7 @@ export function buildAtmosphere(scene, renderer) {
   scene.add(sun);
   scene.add(sun.target);
 
-  const skyGeo = new THREE.SphereGeometry(850, 32, 16);
+  const skyGeo = new THREE.SphereGeometry(1500, 32, 16);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -399,12 +528,14 @@ export function buildCity(scene, renderer, aniso) {
   const sidewalkGeos = [];
   const curbGeos = [];
   const markingGeos = [];
+  const waterGeos = [];
+  const sprayGeos = [];
 
   const facadeTex = facadeTexture(aniso);
   const shopTex = shopTexture(aniso);
   const concreteTex = concreteTexture(aniso);
   const asphaltTex = asphaltTexture(aniso);
-  asphaltTex.repeat.set(72, 72);
+  asphaltTex.repeat.set(144, 144);
 
   const buildingMat = new THREE.MeshStandardMaterial({
     map: facadeTex, vertexColors: true, roughness: 0.9, metalness: 0.02,
@@ -428,28 +559,46 @@ export function buildCity(scene, renderer, aniso) {
   const lawnMat = new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 1, metalness: 0,
   });
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: 0x3f7f8c, roughness: 0.12, metalness: 0.5,
+  });
+  const sprayMat = new THREE.MeshStandardMaterial({
+    color: 0xd8edf2, roughness: 0.25, metalness: 0.05,
+    transparent: true, opacity: 0.3, depthWrite: false,
+  });
 
+  const groundGeo = new THREE.PlaneGeometry(680, 680, 226, 226);
+  groundGeo.rotateX(-Math.PI / 2);
+  {
+    const pos = groundGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      pos.setY(i, terrainHeightAt(pos.getX(i), pos.getZ(i)));
+    }
+    pos.needsUpdate = true;
+    groundGeo.computeVertexNormals();
+  }
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(342, 342),
+    groundGeo,
     new THREE.MeshStandardMaterial({ color: 0xffffff, map: asphaltTex, roughness: 0.96, metalness: 0.02 })
   );
-  ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
   scene.add(ground);
 
   const outer = new THREE.Mesh(
-    new THREE.PlaneGeometry(1400, 1400),
+    new THREE.PlaneGeometry(2000, 2000),
     new THREE.MeshStandardMaterial({ color: 0x6f7761, roughness: 1 })
   );
   outer.rotation.x = -Math.PI / 2;
-  outer.position.y = -0.06;
+  outer.position.y = -0.12;
   scene.add(outer);
 
+  const lim = CITY.limit + 3;
+  const wallLen = lim * 2;
   const wallGeos = [];
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xa9a69c, roughness: 0.9 });
   const walls = [
-    [0, -167, 336, 0.8], [0, 167, 336, 0.8],
-    [-167, 0, 0.8, 336], [167, 0, 0.8, 336],
+    [0, -lim, wallLen, 0.8], [0, lim, wallLen, 0.8],
+    [-lim, 0, 0.8, wallLen], [lim, 0, 0.8, wallLen],
   ];
   for (const [x, z, w, d] of walls) {
     const g = new THREE.BoxGeometry(w, 1.1, d);
@@ -464,17 +613,17 @@ export function buildCity(scene, renderer, aniso) {
     0xe4d3c0, 0xcbb9a8, 0xd8dde0, 0xe8dcc8, 0xbfc0bb,
   ];
 
-  function addBuilding(cx, cz, w, d, h, color) {
+  function addBuilding(cx, cz, w, d, h, color, baseY) {
     const g = facadeBox(w, h, d);
     paint(g, color);
-    g.translate(cx, CITY.sidewalkY + h / 2, cz);
+    g.translate(cx, baseY + CITY.sidewalkY + h / 2, cz);
     buildingGeos.push(g);
 
     buildings.push({
       minX: cx - w / 2 - 0.2, maxX: cx + w / 2 + 0.2,
       minZ: cz - d / 2 - 0.2, maxZ: cz + d / 2 + 0.2,
-      height: CITY.sidewalkY + h,
-      cx, cz,
+      height: baseY + CITY.sidewalkY + h,
+      cx, cz, baseY,
     });
 
     // ground floor shop band
@@ -482,12 +631,12 @@ export function buildCity(scene, renderer, aniso) {
       const bandH = 3.5;
       const sg = shopBox(w + 0.22, bandH, d + 0.22);
       paint(sg, rng.pick([0xffffff, 0xf0e2cd, 0xd9d3c8, 0xe8d5b8]));
-      sg.translate(cx, CITY.sidewalkY + bandH / 2, cz);
+      sg.translate(cx, baseY + CITY.sidewalkY + bandH / 2, cz);
       shopGeos.push(sg);
     }
 
     // parapet ring
-    const py = CITY.sidewalkY + h;
+    const py = baseY + CITY.sidewalkY + h;
     const pt = 0.42;
     for (const [dx, dz, pw, pd] of [
       [0, d / 2 - 0.1, w + 0.35, 0.4],
@@ -541,21 +690,176 @@ export function buildCity(scene, renderer, aniso) {
     obstacles.push({ x, z, r: 0.34 * scale, kind: 'tree' });
   }
 
-  function addLamp(x, z, rot) {
-    lampSpots.push({ x, z, rot, y: CITY.sidewalkY });
+  function addLamp(x, z, rot, baseY = 0) {
+    lampSpots.push({ x, z, rot, y: baseY + CITY.sidewalkY });
     obstacles.push({ x, z, r: 0.2, kind: 'lamp' });
+  }
+
+  function addBench(x, z, rot, groundY) {
+    const seat = new THREE.BoxGeometry(3.2, 0.26, 0.9);
+    seat.rotateY(rot);
+    seat.translate(x, groundY + 0.44, z);
+    detailGeos.push(paint(seat, 0x7a5638));
+
+    const back = new THREE.BoxGeometry(3.2, 0.58, 0.16);
+    back.translate(0, 0.5, -0.42);
+    back.rotateY(rot);
+    back.translate(x, groundY + 0.36, z);
+    detailGeos.push(paint(back, 0x7a5638));
+
+    const legs = new THREE.BoxGeometry(2.9, 0.46, 0.14);
+    legs.rotateY(rot);
+    legs.translate(x, groundY + 0.23, z);
+    detailGeos.push(paint(legs, 0x3b3a36));
   }
 
   for (let bi = 0; bi < CITY.grid; bi++) {
     for (let bj = 0; bj < CITY.grid; bj++) {
       const cx = blockCenter(bi);
       const cz = blockCenter(bj);
-      blocks.push({ cx, cz, bi, bj });
+      const baseY = blockElevation(bi, bj);
+      blocks.push({ cx, cz, bi, bj, baseY });
 
-      // sidewalk slab
-      const slab = sidewalkBox(CITY.blockSize, CITY.sidewalkY, CITY.blockSize);
+      if (isParkBlock(bi, bj)) {
+        const parkY = baseY + CITY.sidewalkY;
+        const isCenter = bi === 4 && bj === 6;
+
+        // full-block lawn
+        const lawn = new THREE.BoxGeometry(CITY.blockSize, 0.34, CITY.blockSize);
+        paint(lawn, rng.pick([0x628a4f, 0x6b9455, 0x57804a, 0x6f9a58]));
+        lawn.translate(cx, parkY - 0.17, cz);
+        lawnGeos.push(lawn);
+
+        // low stone edging
+        for (const [dx, dz, w, d] of [
+          [0, 18.8, 38, 0.38], [0, -18.8, 38, 0.38],
+          [18.8, 0, 0.38, 38], [-18.8, 0, 0.38, 38],
+        ]) {
+          const g = new THREE.BoxGeometry(w, 0.24, d);
+          paint(g, 0xd7d0bd);
+          g.translate(cx + dx, parkY + 0.04, cz + dz);
+          curbGeos.push(g);
+        }
+
+        // paved loop for the sidewalk crowd
+        for (const [dx, dz, w, d] of [
+          [0, 17.1, 34.6, 2.5], [0, -17.1, 34.6, 2.5],
+          [17.1, 0, 2.5, 34.6], [-17.1, 0, 2.5, 34.6],
+        ]) {
+          const g = new THREE.BoxGeometry(w, 0.05, d);
+          paint(g, 0xcec4a9);
+          g.translate(cx + dx, parkY + 0.02, cz + dz);
+          lawnGeos.push(g);
+        }
+
+        if (isCenter) {
+          // pond, fountain and a stone ring path
+          const rimSide = new THREE.CylinderGeometry(11.6, 12.0, 0.7, 32, 1, true);
+          paint(rimSide, 0xcfc6b0);
+          rimSide.translate(cx, parkY + 0.06, cz);
+          detailGeos.push(rimSide);
+
+          const rimTop = new THREE.RingGeometry(10.8, 11.7, 40);
+          rimTop.rotateX(-Math.PI / 2);
+          paint(rimTop, 0xd9d1bc);
+          rimTop.translate(cx, parkY + 0.41, cz);
+          detailGeos.push(rimTop);
+
+          const water = new THREE.CylinderGeometry(10.9, 10.9, 0.14, 32);
+          water.translate(cx, parkY + 0.3, cz);
+          waterGeos.push(water);
+
+          const ring = new THREE.RingGeometry(11.9, 14.6, 44);
+          ring.rotateX(-Math.PI / 2);
+          paint(ring, 0xc8bd9f);
+          ring.translate(cx, parkY + 0.035, cz);
+          lawnGeos.push(ring);
+
+          const base = new THREE.CylinderGeometry(3.0, 3.4, 0.7, 24);
+          paint(base, 0xd0c7b2);
+          base.translate(cx, parkY + 0.36, cz);
+          detailGeos.push(base);
+
+          const column = new THREE.CylinderGeometry(0.95, 1.3, 2.0, 16);
+          paint(column, 0xc4bcaa);
+          column.translate(cx, parkY + 1.65, cz);
+          detailGeos.push(column);
+
+          const bowl = new THREE.CylinderGeometry(2.35, 1.35, 0.5, 24);
+          paint(bowl, 0xd8d0bd);
+          bowl.translate(cx, parkY + 2.7, cz);
+          detailGeos.push(bowl);
+
+          const jet = new THREE.ConeGeometry(0.5, 2.7, 12, 1, true);
+          jet.translate(cx, parkY + 4.2, cz);
+          sprayGeos.push(jet);
+
+          const crown = new THREE.SphereGeometry(0.38, 8, 6);
+          crown.translate(cx, parkY + 5.55, cz);
+          sprayGeos.push(crown);
+
+          obstacles.push({ x: cx, z: cz, r: 11.3, kind: 'pond' });
+
+          for (let a = 0; a < 8; a++) {
+            const ang = (a / 8) * Math.PI * 2;
+            addBench(
+              cx + Math.sin(ang) * 15.6,
+              cz + Math.cos(ang) * 15.6,
+              ang + Math.PI,
+              parkY
+            );
+          }
+        } else {
+          for (let f = 0; f < 5; f++) {
+            const fx = cx + rng.range(-13.5, 13.5);
+            const fz = cz + rng.range(-13.5, 13.5);
+            const shrub = new THREE.SphereGeometry(rng.range(0.7, 1.15), 7, 5);
+            shrub.scale(1.2, 0.85, 1.2);
+            paint(shrub, rng.pick([0x4f7a43, 0x5c8a4b, 0x466d3d]));
+            shrub.translate(fx, parkY + 0.5, fz);
+            detailGeos.push(shrub);
+
+            if (rng.chance(0.45)) {
+              const bloom = new THREE.SphereGeometry(rng.range(0.16, 0.3), 6, 4);
+              paint(bloom, rng.pick([0xf25f7a, 0xf2c64a, 0xd96fd0, 0xf08a3c]));
+              bloom.translate(fx + rng.range(-0.5, 0.5), parkY + 1.2, fz + rng.range(-0.5, 0.5));
+              detailGeos.push(bloom);
+            }
+          }
+
+          for (let b = 0; b < 3; b++) {
+            const ang = rng.range(0, Math.PI * 2);
+            addBench(
+              cx + Math.sin(ang) * 15.4,
+              cz + Math.cos(ang) * 15.4,
+              ang + Math.PI,
+              parkY
+            );
+          }
+        }
+
+        // scattered trees, clear of the fountain
+        const treeCount = isCenter ? 6 : 9;
+        for (let n = 0; n < treeCount; n++) {
+          let tx = 0, tz = 0, tries = 0;
+          do {
+            tx = cx + rng.range(-14.2, 14.2);
+            tz = cz + rng.range(-14.2, 14.2);
+            tries++;
+          } while (isCenter && Math.hypot(tx - cx, tz - cz) < 16.4 && tries < 30);
+          addTree(tx, tz, parkY, rng.range(0.95, 1.45));
+        }
+
+        addLamp(cx + 16.3, cz + 16.3, Math.PI * 0.25, baseY);
+        addLamp(cx - 16.3, cz - 16.3, Math.PI * 1.25, baseY);
+        continue;
+      }
+
+      // sidewalk slab (thick enough to form a terrace/retaining wall)
+      const slabH = 6.2;
+      const slab = sidewalkBox(CITY.blockSize, slabH, CITY.blockSize);
       paint(slab, rng.pick([0xffffff, 0xf6f2e8, 0xece8df]));
-      slab.translate(cx, CITY.sidewalkY / 2, cz);
+      slab.translate(cx, baseY + CITY.sidewalkY - slabH / 2, cz);
       sidewalkGeos.push(slab);
 
       // curb rim
@@ -565,7 +869,7 @@ export function buildCity(scene, renderer, aniso) {
       ]) {
         const g = new THREE.BoxGeometry(w, 0.05, d);
         paint(g, 0xe2ddd0);
-        g.translate(cx + dx, CITY.sidewalkY + 0.02, cz + dz);
+        g.translate(cx + dx, baseY + CITY.sidewalkY + 0.02, cz + dz);
         curbGeos.push(g);
       }
 
@@ -578,7 +882,7 @@ export function buildCity(scene, renderer, aniso) {
             if (side === 1) { x += t; z -= 17.1; }
             if (side === 2) { x += 17.1; z += t; }
             if (side === 3) { x -= 17.1; z += t; }
-            addTree(x, z, CITY.sidewalkY, rng.range(0.82, 1.18));
+            addTree(x, z, baseY + CITY.sidewalkY, rng.range(0.82, 1.18));
           }
         }
       }
@@ -587,7 +891,7 @@ export function buildCity(scene, renderer, aniso) {
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           if (rng.chance(0.34)) {
-            addLamp(cx + sx * 16.3, cz + sz * 16.3, Math.atan2(sx, sz));
+            addLamp(cx + sx * 16.3, cz + sz * 16.3, Math.atan2(sx, sz), baseY);
           }
         }
       }
@@ -597,23 +901,23 @@ export function buildCity(scene, renderer, aniso) {
         // park block
         const lawn = new THREE.BoxGeometry(31, 0.1, 31);
         paint(lawn, rng.pick([0x657a4f, 0x6e8054, 0x5d7149]));
-        lawn.translate(cx, CITY.sidewalkY + 0.05, cz);
+        lawn.translate(cx, baseY + CITY.sidewalkY + 0.05, cz);
         lawnGeos.push(lawn);
 
         const pathA = new THREE.BoxGeometry(31, 0.035, 3.2);
         paint(pathA, 0xd2cab9);
-        pathA.translate(cx, CITY.sidewalkY + 0.12, cz);
+        pathA.translate(cx, baseY + CITY.sidewalkY + 0.12, cz);
         lawnGeos.push(pathA);
         const pathB = new THREE.BoxGeometry(3.2, 0.035, 31);
         paint(pathB, 0xd2cab9);
-        pathB.translate(cx, CITY.sidewalkY + 0.12, cz);
+        pathB.translate(cx, baseY + CITY.sidewalkY + 0.12, cz);
         lawnGeos.push(pathB);
 
         for (let i = 0; i < 7; i++) {
           addTree(
             cx + rng.range(-12.5, 12.5),
             cz + rng.range(-12.5, 12.5),
-            CITY.sidewalkY + 0.12,
+            baseY + CITY.sidewalkY + 0.12,
             rng.range(0.9, 1.35)
           );
         }
@@ -623,18 +927,18 @@ export function buildCity(scene, renderer, aniso) {
           const bz = cz + rng.range(-10, 10);
           const bench = new THREE.BoxGeometry(3.4, 0.32, 0.8);
           paint(bench, 0x7a5638);
-          bench.translate(bx, CITY.sidewalkY + 0.45, bz);
+          bench.translate(bx, baseY + CITY.sidewalkY + 0.45, bz);
           detailGeos.push(bench);
           const legs = new THREE.BoxGeometry(3.2, 0.35, 0.18);
           paint(legs, 0x3b3a36);
-          legs.translate(bx, CITY.sidewalkY + 0.23, bz);
+          legs.translate(bx, baseY + CITY.sidewalkY + 0.23, bz);
           detailGeos.push(legs);
         }
         continue;
       }
 
       const pattern = rng.pick(['quad', 'quad', 'quad', 'duo', 'tower', 'duo']);
-      const distToCenter = Math.max(Math.abs(cx), Math.abs(cz)) / 130;
+      const distToCenter = Math.max(Math.abs(cx), Math.abs(cz)) / 260;
       const heightScale = clamp(1.35 - distToCenter, 0.38, 1.15);
 
       if (pattern === 'tower') {
@@ -642,12 +946,12 @@ export function buildCity(scene, renderer, aniso) {
         const d = rng.range(21, 25);
         const h = rng.range(24, 42) + rng.range(0, 34) * heightScale;
         const color = rng.pick(tints);
-        addBuilding(cx, cz, w, d, h, color);
+        addBuilding(cx, cz, w, d, h, color, baseY);
         if (rng.chance(0.55)) {
           const w2 = w * 0.68;
           const d2 = d * 0.68;
           const h2 = rng.range(10, 24);
-          addBuilding(cx, cz, w2, d2, h + h2, color);
+          addBuilding(cx, cz, w2, d2, h + h2, color, baseY);
         }
       } else if (pattern === 'duo') {
         const alongX = rng.chance(0.5);
@@ -657,14 +961,14 @@ export function buildCity(scene, renderer, aniso) {
           const x = cx + (alongX ? s * 7.8 : 0) + rng.range(-0.4, 0.4);
           const z = cz + (alongX ? 0 : s * 7.8) + rng.range(-0.4, 0.4);
           const h = rng.range(10, 22) + rng.range(0, 26) * heightScale;
-          addBuilding(x, z, w, d, h, rng.pick(tints));
+          addBuilding(x, z, w, d, h, rng.pick(tints), baseY);
         }
       } else {
         for (const sx of [-1, 1]) {
           for (const sz of [-1, 1]) {
             if (rng.chance(0.16)) {
               // little plaza with a tree
-              addTree(cx + sx * 8 + rng.range(-2, 2), cz + sz * 8 + rng.range(-2, 2), CITY.sidewalkY, rng.range(0.85, 1.1));
+              addTree(cx + sx * 8 + rng.range(-2, 2), cz + sz * 8 + rng.range(-2, 2), baseY + CITY.sidewalkY, rng.range(0.85, 1.1));
               continue;
             }
             const w = rng.range(10.5, 14);
@@ -672,7 +976,7 @@ export function buildCity(scene, renderer, aniso) {
             const x = cx + sx * 7.9 + rng.range(-0.7, 0.7);
             const z = cz + sz * 7.9 + rng.range(-0.7, 0.7);
             const h = rng.range(7, 16) + rng.range(0, 26) * heightScale;
-            addBuilding(x, z, w, d, h, rng.pick(tints));
+            addBuilding(x, z, w, d, h, rng.pick(tints), baseY);
           }
         }
       }
@@ -682,20 +986,23 @@ export function buildCity(scene, renderer, aniso) {
   // road markings
   const white = 0xf2efe6;
   const yellow = 0xe8c35c;
-  for (const line of [-156, -104, -52, 0, 52, 104, 156]) {
+  const roadLines = [];
+  for (let k = CITY.nodeMin; k <= CITY.nodeMax; k++) roadLines.push(k * CITY.pitch);
+  const dashEnd = CITY.nodeMax * CITY.pitch - 7;
+  for (const line of roadLines) {
     // dashes along north-south roads
-    for (let z = -149; z <= 149; z += 9) {
-      if (Math.abs(z - 52 * Math.round(z / 52)) < 11) continue;
+    for (let z = -dashEnd; z <= dashEnd; z += 9) {
+      if (Math.abs(z - CITY.pitch * Math.round(z / CITY.pitch)) < 11) continue;
       markingGeos.push(quad(0.16, 3.4, line, z, yellow));
     }
     // dashes along east-west roads
-    for (let x = -149; x <= 149; x += 9) {
-      if (Math.abs(x - 52 * Math.round(x / 52)) < 11) continue;
+    for (let x = -dashEnd; x <= dashEnd; x += 9) {
+      if (Math.abs(x - CITY.pitch * Math.round(x / CITY.pitch)) < 11) continue;
       markingGeos.push(quad(3.4, 0.16, x, line, yellow));
     }
   }
-  for (let i = -3; i <= 3; i++) {
-    for (let j = -3; j <= 3; j++) {
+  for (let i = CITY.nodeMin; i <= CITY.nodeMax; i++) {
+    for (let j = CITY.nodeMin; j <= CITY.nodeMax; j++) {
       const x0 = i * CITY.pitch;
       const z0 = j * CITY.pitch;
       for (const s of [-5, -3, -1, 1, 3, 5]) {
@@ -713,6 +1020,8 @@ export function buildCity(scene, renderer, aniso) {
   scene.add(mergeToMesh(sidewalkGeos, sidewalkMat, { cast: true, receive: true }));
   scene.add(mergeToMesh(curbGeos, curbMat, { cast: false, receive: true }));
   scene.add(mergeToMesh(lawnGeos, lawnMat, { cast: false, receive: true }));
+  scene.add(mergeToMesh(waterGeos, waterMat, { cast: false, receive: true }));
+  scene.add(mergeToMesh(sprayGeos, sprayMat, { cast: false, receive: false }));
   scene.add(mergeToMesh(markingGeos, markingMat, { cast: false, receive: false }));
 
   /* -------- trees (instanced) -------- */
@@ -796,9 +1105,9 @@ export function buildCity(scene, renderer, aniso) {
   /* -------- distant skyline -------- */
   const skylineGeos = [];
   const skyTints = [0x8d9da5, 0x7e909a, 0x9aa7ab, 0x74868f, 0xa3adaf];
-  for (let i = 0; i < 74; i++) {
+  for (let i = 0; i < 110; i++) {
     const a = rng.range(0, Math.PI * 2);
-    const radius = rng.range(220, 340);
+    const radius = rng.range(400, 620);
     const x = Math.cos(a) * radius;
     const z = Math.sin(a) * radius;
     const w = rng.range(12, 30);
@@ -823,5 +1132,8 @@ export function buildCity(scene, renderer, aniso) {
     lampSpots,
     obstacles,
     groundHeightAt,
+    terrainHeightAt,
+    blockElevation,
+    park: PARK,
   };
 }

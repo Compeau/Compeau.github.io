@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, damp, dampAngle, headingTo, obbCircleOverlap } from './utils.js';
-import { groundHeightAt } from './city.js';
+import { groundHeightAt, CITY } from './city.js';
 
 const JACKET = 0x2f5f9e;
 const JACKET_DARK = 0x24466f;
@@ -153,7 +153,7 @@ export class Player {
 
   collides(x, z, world) {
     const r = this.radius;
-    if (Math.abs(x) > 164 || Math.abs(z) > 164) return true;
+    if (Math.abs(x) > CITY.limit || Math.abs(z) > CITY.limit) return true;
 
     for (const b of world.buildings) {
       if (x + r < b.minX || x - r > b.maxX || z + r < b.minZ || z - r > b.maxZ) continue;
@@ -222,8 +222,9 @@ export class Player {
       }
     }
 
-    this.x = clamp(this.x, -163.5, 163.5);
-    this.z = clamp(this.z, -163.5, 163.5);
+    const edge = CITY.limit - 0.5;
+    this.x = clamp(this.x, -edge, edge);
+    this.z = clamp(this.z, -edge, edge);
 
     const targetY = groundHeightAt(this.x, this.z);
     if (this.airborne) {

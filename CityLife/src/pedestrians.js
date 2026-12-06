@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { makeRng, clamp, damp, makeObb, obbCircleOverlap } from './utils.js';
-import { blockCenter } from './city.js';
+import { blockCenter, groundHeightAt, CITY } from './city.js';
 
 const SHIRTS = [
   '#c25b45', '#3f6f8f', '#d8c3a2', '#5a7a54', '#8b5d83', '#d2a24a',
@@ -96,8 +96,8 @@ export class Pedestrians {
     };
 
     for (let i = 0; i < count; i++) {
-      const bi = rng.int(0, 5);
-      const bj = rng.int(0, 5);
+      const bi = rng.int(0, CITY.grid - 1);
+      const bj = rng.int(0, CITY.grid - 1);
       const path = pathFor(bi, bj);
       const idle = rng.chance(0.06);
       this.peds.push({
@@ -326,7 +326,7 @@ export class Pedestrians {
 
   renderKnocked(p, i) {
     const s = p.scale;
-    const baseY = 0.16;
+    const baseY = groundHeightAt(p.x, p.z);
     const root = this.rootDummy;
 
     root.position.set(
@@ -382,7 +382,7 @@ export class Pedestrians {
       p.heading = Math.atan2(sm.tx * p.dir, sm.tz * p.dir);
 
       const bob = p.speed > 0 ? Math.abs(Math.sin(p.phase)) * 0.028 : Math.sin(this.t * 1.4 + i) * 0.006;
-      const baseY = 0.16;
+      const baseY = groundHeightAt(p.x, p.z);
       const s = p.scale;
 
       d.rotation.set(0, p.heading, 0);

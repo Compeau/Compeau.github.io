@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Player } from './player.js';
 import { clamp, wrapPi, obbDistance } from './utils.js';
-import { groundHeightAt } from './city.js';
+import { groundHeightAt, CITY } from './city.js';
 
 /* ------------------------------------------------------------------ */
 /*  Random identities                                                 */
@@ -42,9 +42,9 @@ const PANTS = [0x2b2f36, 0x33383f, 0x3a3f47, 0x262b32];
 const SKINS = [0xc08a63, 0xa97250, 0x8a5a3d, 0xd29b74, 0x6f4630];
 const HAIRS = [0x241b15, 0x3a2a1d, 0x141210, 0x5a4630, 0x2d2d2d];
 
-const NODE_MIN = -3;
-const NODE_MAX = 3;
-const PITCH = 52;
+const NODE_MIN = CITY.nodeMin;
+const NODE_MAX = CITY.nodeMax;
+const PITCH = CITY.pitch;
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
@@ -492,8 +492,8 @@ export class Npc {
         to = { i: fi, j: fj };
       } else {
         to = {
-          i: Math.floor(Math.random() * 7) - 3,
-          j: Math.floor(Math.random() * 7) - 3,
+          i: NODE_MIN + Math.floor(Math.random() * (NODE_MAX - NODE_MIN + 1)),
+          j: NODE_MIN + Math.floor(Math.random() * (NODE_MAX - NODE_MIN + 1)),
         };
       }
       if (to.i === from.i && to.j === from.j) continue;

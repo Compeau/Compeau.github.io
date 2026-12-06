@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import {
   clamp, damp, wrapPi, headingTo, makeObb, obbOverlap, obbCircleOverlap, obbDistance, obbRadius,
 } from './utils.js';
-import { groundHeightAt } from './city.js';
+import { groundHeightAt, CITY } from './city.js';
 
 export const TRAFFIC_DIRS = [
   { x: 0, z: 1, angle: 0, lx: 2.9, lz: 0 },      // north
@@ -143,7 +143,7 @@ export function createCarMesh(type, bodyColor) {
 
 function lanePoint(i, j, dir) {
   const d = TRAFFIC_DIRS[dir];
-  return { x: i * 52 + d.lx, z: j * 52 + d.lz };
+  return { x: i * CITY.pitch + d.lx, z: j * CITY.pitch + d.lz };
 }
 
 export class Car {
@@ -200,8 +200,16 @@ export class Car {
       this.z
     );
     this.group.rotation.y = this.heading;
+
+    // Fit the body to the slope of the road under the wheels.
+    const fx = Math.sin(this.heading);
+    const fz = Math.cos(this.heading);
+    const front = groundHeightAt(this.x + fx * this.halfL, this.z + fz * this.halfL);
+    const back = groundHeightAt(this.x - fx * this.halfL, this.z - fz * this.halfL);
+    const slope = clamp(Math.atan2(front - back, this.halfL * 2), -0.42, 0.42);
+
     this.body.rotation.z = this.roll;
-    this.body.rotation.x = this.pitch;
+    this.body.rotation.x = this.pitch - slope;
   }
 
   setPose(x, z, heading) {
@@ -293,7 +301,7 @@ export class Car {
     const push = (dir, weight) => {
       const ni = this.nodeI + TRAFFIC_DIRS[dir].x;
       const nj = this.nodeJ + TRAFFIC_DIRS[dir].z;
-      if (ni < -3 || ni > 3 || nj < -3 || nj > 3) return;
+      if (ni < CITY.nodeMin || ni > CITY.nodeMax || nj < CITY.nodeMin || nj > CITY.nodeMax) return;
       options.push({ dir, ni, nj, weight });
     };
     push(straight, 0.56);
@@ -304,8 +312,8 @@ export class Car {
       this.dir = (this.dir + 2) % 4;
       const ni = this.nodeI + TRAFFIC_DIRS[this.dir].x;
       const nj = this.nodeJ + TRAFFIC_DIRS[this.dir].z;
-      this.nodeI = clamp(ni, -3, 3);
-      this.nodeJ = clamp(nj, -3, 3);
+      this.nodeI = clamp(ni, CITY.nodeMin, CITY.nodeMax);
+      this.nodeJ = clamp(nj, CITY.nodeMin, CITY.nodeMax);
     } else {
       let total = options.reduce((s, o) => s + o.weight, 0);
       let r = Math.random() * total;
@@ -333,6 +341,7 @@ export class Car {
     const throttle = input.throttle;
     const targetSteer = input.steer;
     const handbrake = input.handbrake;
+    const turbo = !!input.turbo && this.mode === 'driving';
 
     this.steer = damp(this.steer, targetSteer, 7.5, dt);
 
@@ -345,7 +354,11 @@ export class Car {
 
     // engine / brakes
     if (throttle > 0) {
-      const force = vForward < 0 ? 18 : 11.5 * (1 - clamp(vForward / 30, 0, 0.86));
+      const force = vForward < 0
+        ? 18
+        : turbo
+          ? 34 * (1 - clamp(vForward / 75, 0, 0.82))
+          : 11.5 * (1 - clamp(vForward / 30, 0, 0.86));
       this.vx += fx * force * dt;
       this.vz += fz * force * dt;
     } else if (throttle < 0) {
@@ -360,7 +373,7 @@ export class Car {
     }
 
     // drag
-    const drag = handbrake ? 1.45 : 0.42;
+    const drag = handbrake ? 1.45 : turbo && throttle > 0 ? 0.34 : 0.42;
     const dragFactor = Math.exp(-drag * dt);
     this.vx *= dragFactor;
     this.vz *= dragFactor;
@@ -374,7 +387,7 @@ export class Car {
     this.vz = fz * vForward + rz * vSide;
 
     // cap speed
-    const maxForward = 30;
+    const maxForward = turbo ? 58 : 30;
     const maxReverse = 8;
     vForward = this.vx * fx + this.vz * fz;
     if (vForward > maxForward) {
@@ -412,8 +425,9 @@ export class Car {
       this.vz *= -0.12;
     }
 
-    this.x = clamp(this.x, -162, 162);
-    this.z = clamp(this.z, -162, 162);
+    const edge = CITY.limit - 2;
+    this.x = clamp(this.x, -edge, edge);
+    this.z = clamp(this.z, -edge, edge);
 
     this.resolveCarImpacts(world);
 
@@ -513,8 +527,9 @@ export class Car {
       this.knockVz *= -0.38;
       this.knockSpin *= -0.5;
     }
-    this.x = clamp(this.x, -162, 162);
-    this.z = clamp(this.z, -162, 162);
+    const edge = CITY.limit - 2;
+    this.x = clamp(this.x, -edge, edge);
+    this.z = clamp(this.z, -edge, edge);
 
     this.roll = damp(this.roll, 0, 4, dt);
     this.pitch = damp(this.pitch, 0, 4, dt);
@@ -546,15 +561,15 @@ export class Car {
     this.dir = best;
 
     if (d.x === 0) {
-      const i = clamp(Math.round((this.x - d.lx) / 52), -3, 3);
-      let j = Math.round((this.z - d.lz) / 52) + (d.z > 0 ? 1 : -1);
-      j = clamp(j, -3, 3);
+      const i = clamp(Math.round((this.x - d.lx) / CITY.pitch), CITY.nodeMin, CITY.nodeMax);
+      let j = Math.round((this.z - d.lz) / CITY.pitch) + (d.z > 0 ? 1 : -1);
+      j = clamp(j, CITY.nodeMin, CITY.nodeMax);
       this.nodeI = i;
       this.nodeJ = j;
     } else {
-      const j = clamp(Math.round((this.z - d.lz) / 52), -3, 3);
-      let i = Math.round((this.x - d.lx) / 52) + (d.x > 0 ? 1 : -1);
-      i = clamp(i, -3, 3);
+      const j = clamp(Math.round((this.z - d.lz) / CITY.pitch), CITY.nodeMin, CITY.nodeMax);
+      let i = Math.round((this.x - d.lx) / CITY.pitch) + (d.x > 0 ? 1 : -1);
+      i = clamp(i, CITY.nodeMin, CITY.nodeMax);
       this.nodeI = i;
       this.nodeJ = j;
     }
@@ -563,8 +578,8 @@ export class Car {
     this.targetX = p.x;
     this.targetZ = p.z;
     if (Math.hypot(p.x - this.x, p.z - this.z) < 2.5) {
-      this.targetX = this.x + d.x * 52;
-      this.targetZ = this.z + d.z * 52;
+      this.targetX = this.x + d.x * CITY.pitch;
+      this.targetZ = this.z + d.z * CITY.pitch;
     }
     this.heading = Math.atan2(this.targetX - this.x, this.targetZ - this.z);
     this.speed = 0;
@@ -572,7 +587,8 @@ export class Car {
   }
 
   collidesAt(x, z, heading, world, ignoreCars = false) {
-    if (Math.abs(x) > 163.5 || Math.abs(z) > 163.5) return true;
+    const edge = CITY.limit - 0.5;
+    if (Math.abs(x) > edge || Math.abs(z) > edge) return true;
     const me = makeObb(x, z, heading, this.halfW, this.halfL);
 
     for (const b of world.buildings) {
@@ -600,8 +616,8 @@ export class Car {
   }
 
   resetToRoad() {
-    const rx = Math.round(this.x / 52) * 52;
-    const rz = Math.round(this.z / 52) * 52;
+    const rx = Math.round(this.x / CITY.pitch) * CITY.pitch;
+    const rz = Math.round(this.z / CITY.pitch) * CITY.pitch;
     if (Math.abs(this.x - rx) <= Math.abs(this.z - rz)) {
       const north = Math.cos(this.heading) >= 0;
       this.x = rx + (north ? 2.9 : -2.9);
@@ -684,19 +700,19 @@ export function spawnTrafficCars(scene, rng, count, parked, avoid) {
   let attempts = 0;
   while (cars.length < count && attempts < count * 80) {
     attempts++;
-    const i = rng.int(-3, 3);
-    const j = rng.int(-3, 3);
+    const i = rng.int(CITY.nodeMin, CITY.nodeMax);
+    const j = rng.int(CITY.nodeMin, CITY.nodeMax);
     const dir = rng.int(0, 3);
     const d = TRAFFIC_DIRS[dir];
     const ni = i + d.x;
     const nj = j + d.z;
-    if (ni < -3 || ni > 3 || nj < -3 || nj > 3) continue;
+    if (ni < CITY.nodeMin || ni > CITY.nodeMax || nj < CITY.nodeMin || nj > CITY.nodeMax) continue;
 
     const aim = lanePoint(i, j, dir);
     const behind = rng.range(10, 43);
     const x = aim.x - d.x * behind;
     const z = aim.z - d.z * behind;
-    if (Math.abs(x) > 159 || Math.abs(z) > 159) continue;
+    if (Math.abs(x) > CITY.limit - 5 || Math.abs(z) > CITY.limit - 5) continue;
     if (avoid && Math.hypot(x - avoid.x, z - avoid.z) < 16) continue;
 
     let tooClose = false;

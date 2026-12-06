@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildAtmosphere, buildCity, groundHeightAt } from './city.js';
+import { buildAtmosphere, buildCity, groundHeightAt, CITY, isParkBlock, PARK } from './city.js';
 import { spawnParkedCars, spawnTrafficCars, nearestCar, Car } from './cars.js';
 import { Pedestrians } from './pedestrians.js';
 import { Player } from './player.js';
@@ -24,7 +24,7 @@ renderer.toneMappingExposure = 1.02;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 1200);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 2200);
 applyRendererSize(renderer, camera);
 
 const { sun, aniso } = buildAtmosphere(scene, renderer);
@@ -54,10 +54,10 @@ for (const car of parkedRaw) {
     parked.push(car);
   }
 }
-const traffic = spawnTrafficCars(scene, makeRng(8817), 150 - parked.length - showcase.length, [...parked, ...showcase], SPAWN);
+const traffic = spawnTrafficCars(scene, makeRng(8817), 600 - parked.length - showcase.length, [...parked, ...showcase], SPAWN);
 const cars = [...parked, ...showcase, ...traffic];
 
-const peds = new Pedestrians(scene, city, 168);
+const peds = new Pedestrians(scene, city, 672);
 const sound = new Sound();
 
 const world = {
@@ -142,85 +142,123 @@ const mapCtx = minimap.getContext('2d');
 /*  Minimap base                                                      */
 /* ------------------------------------------------------------------ */
 
+const MAP_SIZE = 320;
+// The minimap is a zoomed, player-centred window: five blocks across.
+const MAP_VIEW = CITY.pitch * 5;
+const MAP_BASE_WORLD = 1100; // metres covered by the pre-rendered base map
+const MAP_BASE_PX = 1650;
+const MAP_BASE_SCALE = MAP_BASE_PX / MAP_BASE_WORLD;
+const MAP_BASE_HALF = MAP_BASE_PX / 2;
+
 const mapBase = document.createElement('canvas');
-mapBase.width = 320;
-mapBase.height = 320;
+mapBase.width = MAP_BASE_PX;
+mapBase.height = MAP_BASE_PX;
 {
   const ctx = mapBase.getContext('2d');
-  const worldToMap = (x, z) => [160 - x * 0.9, 160 - z * 0.9];
+  const worldToMap = (x, z) => [
+    MAP_BASE_HALF - x * MAP_BASE_SCALE,
+    MAP_BASE_HALF - z * MAP_BASE_SCALE,
+  ];
 
   ctx.fillStyle = '#20272d';
-  ctx.fillRect(0, 0, 320, 320);
+  ctx.fillRect(0, 0, MAP_BASE_PX, MAP_BASE_PX);
 
   // soft grid of streets
-  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
-  ctx.lineWidth = 1;
-  for (let k = -4; k <= 4; k++) {
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth = 2;
+  for (let k = CITY.nodeMin; k <= CITY.nodeMax; k++) {
     ctx.beginPath();
-    const p = 160 + k * 52 * 0.9;
-    ctx.moveTo(p, 0); ctx.lineTo(p, 320);
-    ctx.moveTo(0, p); ctx.lineTo(320, p);
+    const p = MAP_BASE_HALF - k * CITY.pitch * MAP_BASE_SCALE;
+    ctx.moveTo(p, 0); ctx.lineTo(p, MAP_BASE_PX);
+    ctx.moveTo(0, p); ctx.lineTo(MAP_BASE_PX, p);
     ctx.stroke();
   }
 
   for (const b of city.blocks) {
-    const [x, y] = worldToMap(b.cx + 19, b.cz + 19);
-    const w = 38 * 0.9;
-    ctx.fillStyle = '#39434a';
+    const [x, y] = worldToMap(b.cx + CITY.blockHalf, b.cz + CITY.blockHalf);
+    const w = CITY.blockSize * MAP_BASE_SCALE;
+    ctx.fillStyle = isParkBlock(b.bi, b.bj) ? '#3d6b41' : '#39434a';
     ctx.beginPath();
-    ctx.roundRect(x, y, w, w, 2.5);
+    ctx.roundRect(x, y, w, w, 3.5);
     ctx.fill();
   }
+
+  // pond in the middle of the big park
+  const [pondX, pondY] = worldToMap(PARK.cx, PARK.cz);
+  ctx.fillStyle = '#2f6270';
+  ctx.beginPath();
+  ctx.arc(pondX, pondY, 10.9 * MAP_BASE_SCALE, 0, Math.PI * 2);
+  ctx.fill();
+
   // city limit
-  ctx.strokeStyle = 'rgba(255,176,85,0.28)';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(160 - 167 * 0.9, 160 - 167 * 0.9, 167 * 0.9 * 2, 167 * 0.9 * 2);
+  const lim = CITY.limit * MAP_BASE_SCALE;
+  ctx.strokeStyle = 'rgba(255,176,85,0.3)';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(MAP_BASE_HALF - lim, MAP_BASE_HALF - lim, lim * 2, lim * 2);
 }
 
 function drawMinimap() {
-  mapCtx.clearRect(0, 0, 320, 320);
-  mapCtx.drawImage(mapBase, 0, 0);
-  const toMap = (x, z) => [160 - x * 0.9, 160 - z * 0.9];
+  const focus = currentCar || player;
+  const scale = MAP_SIZE / MAP_VIEW; // screen pixels per metre
 
-  mapCtx.fillStyle = 'rgba(240,240,235,0.4)';
+  mapCtx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
+  mapCtx.fillStyle = '#20272d';
+  mapCtx.fillRect(0, 0, MAP_SIZE, MAP_SIZE);
+
+  // Crop a five-block-wide window out of the base map, centred on the player.
+  const viewPx = MAP_VIEW * MAP_BASE_SCALE;
+  const sx = MAP_BASE_HALF - (focus.x + MAP_VIEW / 2) * MAP_BASE_SCALE;
+  const sy = MAP_BASE_HALF - (focus.z + MAP_VIEW / 2) * MAP_BASE_SCALE;
+  mapCtx.drawImage(mapBase, sx, sy, viewPx, viewPx, 0, 0, MAP_SIZE, MAP_SIZE);
+
+  const toMap = (x, z) => [
+    MAP_SIZE / 2 - (x - focus.x) * scale,
+    MAP_SIZE / 2 - (z - focus.z) * scale,
+  ];
+  const visible = (x, y) => x > -8 && x < MAP_SIZE + 8 && y > -8 && y < MAP_SIZE + 8;
+
+  mapCtx.fillStyle = 'rgba(240,240,235,0.34)';
   for (const p of peds.peds) {
     const [x, y] = toMap(p.x, p.z);
-    mapCtx.fillRect(x - 1, y - 1, 2, 2);
+    if (!visible(x, y)) continue;
+    mapCtx.fillRect(x - 0.9, y - 0.9, 1.8, 1.8);
   }
 
   for (const car of cars) {
     if (car === currentCar || car.mode === 'npc') continue;
     const [x, y] = toMap(car.x, car.z);
-    mapCtx.fillStyle = car.mode === 'traffic' ? 'rgba(220,232,236,0.7)' : 'rgba(165,180,189,0.62)';
+    if (!visible(x, y)) continue;
+    mapCtx.fillStyle = car.mode === 'traffic' ? 'rgba(220,232,236,0.66)' : 'rgba(165,180,189,0.58)';
     mapCtx.beginPath();
-    mapCtx.arc(x, y, car.mode === 'traffic' ? 2.7 : 2.2, 0, Math.PI * 2);
+    mapCtx.arc(x, y, car.mode === 'traffic' ? 2.2 : 1.8, 0, Math.PI * 2);
     mapCtx.fill();
   }
 
   for (const npc of npcs) {
     const [x, y] = toMap(npc.x, npc.z);
+    if (!visible(x, y)) continue;
     mapCtx.fillStyle = '#ff6050';
     mapCtx.shadowColor = 'rgba(255,80,64,0.9)';
-    mapCtx.shadowBlur = 6;
+    mapCtx.shadowBlur = 7;
     mapCtx.beginPath();
-    mapCtx.arc(x, y, 3.2, 0, Math.PI * 2);
+    mapCtx.arc(x, y, 3.4, 0, Math.PI * 2);
     mapCtx.fill();
     mapCtx.shadowBlur = 0;
   }
 
-  const focus = currentCar || player;
-  const [px, py] = toMap(focus.x, focus.z);
+  const px = MAP_SIZE / 2;
+  const py = MAP_SIZE / 2;
   mapCtx.save();
   mapCtx.translate(px, py);
   mapCtx.rotate(-focus.heading);
   mapCtx.fillStyle = '#ffb055';
   mapCtx.shadowColor = 'rgba(255,176,85,0.9)';
-  mapCtx.shadowBlur = 8;
+  mapCtx.shadowBlur = 9;
   mapCtx.beginPath();
-  mapCtx.moveTo(0, -7);
-  mapCtx.lineTo(5.2, 5.5);
-  mapCtx.lineTo(0, 2.8);
-  mapCtx.lineTo(-5.2, 5.5);
+  mapCtx.moveTo(0, -8);
+  mapCtx.lineTo(6, 6);
+  mapCtx.lineTo(0, 3.2);
+  mapCtx.lineTo(-6, 6);
   mapCtx.closePath();
   mapCtx.fill();
   mapCtx.restore();
@@ -239,7 +277,7 @@ function toast(message, ms = 2100) {
 
 function updateHints() {
   if (mode === 'driving') {
-    hintEl.innerHTML = '<b>WASD</b> drive <span class="sep">·</span> <b>SPACE</b> handbrake <span class="sep">·</span> <b>H</b> horn <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
+    hintEl.innerHTML = '<b>WASD</b> drive <span class="sep">·</span> <b>SPACE</b> turbo <span class="sep">·</span> <b>Q</b> handbrake <span class="sep">·</span> <b>H</b> horn <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
     speedoEl.classList.remove('hidden');
   } else {
     hintEl.innerHTML = '<b>WASD</b> walk <span class="sep">·</span> <b>SHIFT</b> run <span class="sep">·</span> <b>SPACE</b> jump <span class="sep">·</span> drag to look <span class="sep">·</span> <b>E</b> drive <span class="sep">·</span> <b>R</b> respawn';
@@ -441,7 +479,7 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 /* ------------------------------------------------------------------ */
 
 function pointBlocked(x, y, z) {
-  if (y < 0.35) return true;
+  if (y < groundHeightAt(x, z) + 0.35) return true;
   for (const b of city.buildings) {
     if (x > b.minX - 0.2 && x < b.maxX + 0.2 &&
         z > b.minZ - 0.2 && z < b.maxZ + 0.2 && y < b.height + 0.2) {
@@ -467,11 +505,10 @@ function resolveCamera(target, desired) {
     lastGood = t;
   }
   const t = Math.max(0.14, lastGood - 0.015);
-  return desiredPos.set(
-    target.x + (desired.x - target.x) * t,
-    Math.max(0.65, target.y + (desired.y - target.y) * t),
-    target.z + (desired.z - target.z) * t
-  );
+  const x = target.x + (desired.x - target.x) * t;
+  const y = target.y + (desired.y - target.y) * t;
+  const z = target.z + (desired.z - target.z) * t;
+  return desiredPos.set(x, Math.max(groundHeightAt(x, z) + 0.65, y), z);
 }
 
 function applyShake() {
@@ -495,7 +532,7 @@ function updateCamera(dt) {
     const dist = driveDist + clamp(Math.abs(car.speed) * 0.05, 0, 1.1);
     camTarget.set(
       car.x + Math.sin(car.heading) * clamp(car.speed * 0.035, -0.6, 0.9),
-      1.35,
+      groundHeightAt(car.x, car.z) + 1.35 + car.hopY,
       car.z + Math.cos(car.heading) * clamp(car.speed * 0.035, -0.6, 0.9)
     );
     desiredPos.set(
@@ -508,7 +545,7 @@ function updateCamera(dt) {
     camera.position.copy(camPos);
     applyShake();
     camera.lookAt(camTarget.x, camTarget.y + 0.25, camTarget.z);
-    fovTarget = 62 + clamp(Math.abs(car.speed) / 30, 0, 1) * 10;
+    fovTarget = 62 + clamp(Math.abs(car.speed) / 55, 0, 1) * 16;
   } else {
     const target = player.cameraTarget;
     const cp = Math.cos(camPitch);
@@ -581,8 +618,9 @@ function update(dt) {
   } else if (mode === 'driving' && currentCar) {
     const throttle = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const steer = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-    const handbrake = !!keys.Space;
-    currentCar.updatePlayer(dt, { throttle, steer, handbrake }, world);
+    const handbrake = !!keys.KeyQ;
+    const turbo = !!keys.Space;
+    currentCar.updatePlayer(dt, { throttle, steer, handbrake, turbo }, world);
   }
 
   for (const npc of npcs) npc.update(dt, world);
@@ -620,9 +658,11 @@ function updateHud() {
     promptLabel.textContent = 'GET OUT';
     const kmh = Math.round(Math.abs(currentCar.speed) * 3.6);
     speedVal.textContent = String(kmh);
-    speedFill.style.width = `${clamp(kmh / 110, 0, 1) * 100}%`;
+    speedFill.style.width = `${clamp(kmh / 180, 0, 1) * 100}%`;
     gearEl.textContent = currentCar.speed < -0.3 ? 'R' : 'D';
-    stateEl.textContent = keys.Space ? 'HANDBRAKE' : (kmh < 1 ? 'IDLING' : 'DRIVING');
+    stateEl.textContent = keys.KeyQ
+      ? 'HANDBRAKE'
+      : (keys.Space && kmh > 2 ? 'TURBO' : (kmh < 1 ? 'IDLING' : 'DRIVING'));
   } else {
     const nearby = findNearbyCar();
     if (nearby) {
@@ -696,5 +736,11 @@ window.__game = {
     if (mode === 'driving') exitCar();
     player.teleport(x, z, heading);
     camYaw = heading + Math.PI;
+  },
+  setCam(yaw, pitch, dist) {
+    camYaw = yaw;
+    camPitch = clamp(pitch, 0.02, 1.32);
+    if (dist) camDist = clamp(dist, 2.5, 13);
+    lastDragAt = time;
   },
 };
