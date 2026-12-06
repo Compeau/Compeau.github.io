@@ -85,6 +85,7 @@ export class Pedestrians {
     this.scene = scene;
     this.peds = [];
     this.paths = new Map();
+    this.onHit = null;
 
     const pathFor = (bi, bj) => {
       const key = `${bi}:${bj}`;
@@ -251,6 +252,8 @@ export class Pedestrians {
     p.restTimer = 0;
     p.restTumbleX = 0;
     p.restTumbleZ = 0;
+
+    this.onHit?.(impact);
   }
 
   updateKnocked(p, dt, i) {

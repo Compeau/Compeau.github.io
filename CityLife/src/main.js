@@ -53,10 +53,10 @@ for (const car of parkedRaw) {
     parked.push(car);
   }
 }
-const traffic = spawnTrafficCars(scene, makeRng(8817), 23, [...parked, ...showcase], SPAWN);
+const traffic = spawnTrafficCars(scene, makeRng(8817), 150 - parked.length - showcase.length, [...parked, ...showcase], SPAWN);
 const cars = [...parked, ...showcase, ...traffic];
 
-const peds = new Pedestrians(scene, city, 56);
+const peds = new Pedestrians(scene, city, 168);
 const sound = new Sound();
 
 const world = {
@@ -91,10 +91,14 @@ world.onImpact = (kind, intensity) => {
   if (kind === 'car') {
     sound.crash(intensity);
     shake = Math.min(0.45, shake + intensity * 0.012);
+  } else if (kind === 'ped') {
+    sound.scream(intensity);
+    shake = Math.min(0.18, shake + intensity * 0.003);
   } else {
     shake = Math.min(0.2, shake + intensity * 0.002);
   }
 };
+peds.onHit = (intensity) => world.onImpact('ped', intensity);
 
 const $ = (id) => document.getElementById(id);
 const introEl = $('intro');
@@ -205,7 +209,7 @@ function updateHints() {
     hintEl.innerHTML = '<b>WASD</b> drive <span class="sep">·</span> <b>SPACE</b> handbrake <span class="sep">·</span> <b>H</b> horn <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
     speedoEl.classList.remove('hidden');
   } else {
-    hintEl.innerHTML = '<b>WASD</b> walk <span class="sep">·</span> <b>SHIFT</b> run <span class="sep">·</span> drag to look <span class="sep">·</span> <b>E</b> drive <span class="sep">·</span> <b>R</b> respawn';
+    hintEl.innerHTML = '<b>WASD</b> walk <span class="sep">·</span> <b>SHIFT</b> run <span class="sep">·</span> <b>SPACE</b> jump <span class="sep">·</span> drag to look <span class="sep">·</span> <b>E</b> drive <span class="sep">·</span> <b>R</b> respawn';
     speedoEl.classList.add('hidden');
   }
 }
@@ -339,6 +343,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'KeyE') toggleVehicle();
   else if (e.code === 'KeyH' && mode === 'driving') sound.horn();
+  else if (e.code === 'Space' && mode === 'onFoot') player.jump();
   else if (e.code === 'KeyR') resetAction();
   else if (e.code === 'KeyM') toast(sound.toggleMute() ? 'SOUND OFF' : 'SOUND ON');
 });

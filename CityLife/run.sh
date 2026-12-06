@@ -14,6 +14,6 @@ URL="http://localhost:$PORT"
   fi
 ) >/dev/null 2>&1 &
 
-echo "City Life running at $URL"
+echo "Grand Theft Andrew running at $URL"
 echo "Press Ctrl+C to stop."
 python3 -m http.server "$PORT"

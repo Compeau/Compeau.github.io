@@ -1,4 +1,4 @@
-# City Life
+# Grand Theft Andrew
 
 A small browser-based 3D city sandbox. Walk around a procedural city full of
 traffic, parked cars and pedestrians, then get into any car and drive. There is
@@ -45,6 +45,7 @@ On foot:
 | --- | --- |
 | `W` `A` `S` `D` / arrows | Walk |
 | `Shift` | Run |
+| `Space` | Jump |
 | Mouse drag | Look around |
 | Mouse wheel | Zoom |
 | `E` | Get into the nearest car |
@@ -67,13 +68,14 @@ Driving:
 
 - A 6×6-block city with roads, crosswalks, sidewalks, parks, street lights,
   trees, storefronts and procedurally generated buildings.
-- ~70 cars: parked cars plus live AI traffic that follows the road grid.
-- Pedestrians walking the sidewalks.
+- ~150 cars: parked cars plus live AI traffic that follows the road grid.
+- 168 pedestrians walking the sidewalks.
 - On-foot character with camera orbit, sprinting and collisions.
 - Arcade driving with acceleration, steering, handbrake slides and collisions
   against buildings, cars, trees and street furniture.
 - Impact physics: ram other cars to send them bouncing and hopping, and clip
   pedestrians to launch them tumbling through the air. Both scale with speed.
+- Crash sounds for car impacts and a scream when a pedestrian is hit.
 - Minimap, speedometer, contextual prompts and a synthesized engine/horn.
 - Everything is generated at load time — no external assets are downloaded.
 

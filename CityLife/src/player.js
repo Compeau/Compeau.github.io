@@ -23,6 +23,9 @@ export class Player {
     this.walkPhase = 0;
     this.idleTime = 0;
     this.moving = false;
+    this.jumpY = 0;
+    this.vy = 0;
+    this.airborne = false;
 
     this.root = new THREE.Group();
     this.root.position.set(x, this.y, z);
@@ -121,6 +124,12 @@ export class Player {
     this.root.visible = v;
   }
 
+  jump() {
+    if (this.airborne) return;
+    this.airborne = true;
+    this.vy = 6.2;
+  }
+
   teleport(x, z, heading = this.heading) {
     this.x = x;
     this.z = z;
@@ -129,6 +138,9 @@ export class Player {
     this.vx = 0;
     this.vz = 0;
     this.speed = 0;
+    this.jumpY = 0;
+    this.vy = 0;
+    this.airborne = false;
     this.root.position.set(x, this.y, z);
     this.root.rotation.y = heading;
   }
@@ -208,7 +220,19 @@ export class Player {
     this.z = clamp(this.z, -163.5, 163.5);
 
     const targetY = groundHeightAt(this.x, this.z);
-    this.y = damp(this.y, targetY, 18, dt);
+    if (this.airborne) {
+      this.vy -= 18 * dt;
+      this.jumpY += this.vy * dt;
+      this.y = targetY;
+      if (this.jumpY <= 0) {
+        this.jumpY = 0;
+        this.vy = 0;
+        this.airborne = false;
+      }
+    } else {
+      this.jumpY = 0;
+      this.y = damp(this.y, targetY, 18, dt);
+    }
 
     // animation
     if (this.speed > 0.15) {
@@ -219,19 +243,26 @@ export class Player {
     }
     const amp = clamp(this.speed / 3.4, 0, 1) * 0.62;
     const swing = Math.sin(this.walkPhase) * amp;
-    const bob = Math.abs(Math.sin(this.walkPhase)) * 0.038 * clamp(this.speed / 3, 0, 1);
-    this.legs[0].rotation.x = swing;
-    this.legs[1].rotation.x = -swing;
-    this.arms[0].rotation.x = -swing * 0.75;
-    this.arms[1].rotation.x = swing * 0.75;
+    const bob = this.airborne ? 0 : Math.abs(Math.sin(this.walkPhase)) * 0.038 * clamp(this.speed / 3, 0, 1);
+    if (this.airborne) {
+      this.legs[0].rotation.x = 0.48;
+      this.legs[1].rotation.x = 0.18;
+      this.arms[0].rotation.x = -0.75;
+      this.arms[1].rotation.x = -0.75;
+    } else {
+      this.legs[0].rotation.x = swing;
+      this.legs[1].rotation.x = -swing;
+      this.arms[0].rotation.x = -swing * 0.75;
+      this.arms[1].rotation.x = swing * 0.75;
+    }
     const idleBreath = this.idleTime > 0 ? Math.sin(this.idleTime * 1.8) * 0.008 : 0;
     this.bodyGroup.position.y = bob + idleBreath;
     this.bodyGroup.rotation.x = clamp(this.speed / 7, 0, 1) * 0.055;
     this.head.rotation.y = this.idleTime > 0.8 ? Math.sin(this.idleTime * 0.5) * 0.18 : 0;
 
-    this.root.position.set(this.x, this.y + bob * 0.35, this.z);
+    this.root.position.set(this.x, this.y + this.jumpY + bob * 0.35, this.z);
     this.root.rotation.y = this.heading;
-    this.cameraTarget.set(this.x, this.y + 1.52 + bob * 0.4, this.z);
+    this.cameraTarget.set(this.x, this.y + this.jumpY + 1.52 + bob * 0.4, this.z);
   }
 
   /** Spot next to a car to stand when leaving it. */

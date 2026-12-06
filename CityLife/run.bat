@@ -11,7 +11,7 @@ if %errorlevel%==0 (
     set "PY=py -3"
   ) else (
     echo.
-    echo City Life needs Python 3 to serve the game files.
+    echo Grand Theft Andrew needs Python 3 to serve the game files.
     echo Install it from https://www.python.org/downloads/ and run this again.
     echo.
     pause
@@ -19,14 +19,14 @@ if %errorlevel%==0 (
   )
 )
 
-echo Starting City Life at http://localhost:8123 ...
-start "City Life Server" /min cmd /c "%PY% -m http.server 8123"
+echo Starting Grand Theft Andrew at http://localhost:8123 ...
+start "Grand Theft Andrew Server" /min cmd /c "%PY% -m http.server 8123"
 timeout /t 2 /nobreak >nul
 start "" "http://localhost:8123/"
 
 echo.
 echo The game should now be open in your browser.
-echo Keep the "City Life Server" window running while you play.
+echo Keep the "Grand Theft Andrew Server" window running while you play.
 echo Close this window or the server window to stop the server.
 echo.
 pause

@@ -105,7 +105,7 @@ export class Sound {
     filter.frequency.setValueAtTime(640 + intensity * 26, now);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.exponentialRampToValueAtTime(0.1 * power, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.16 * power, now + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     src.connect(filter);
     filter.connect(g);
@@ -123,6 +123,78 @@ export class Sound {
     og.connect(this.master);
     osc.start(now);
     osc.stop(now + 0.26);
+  }
+
+  scream(intensity = 1) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - (this.lastScream ?? -1) < 0.14) return;
+    this.lastScream = now;
+
+    const power = Math.min(1, 0.35 + intensity / 28);
+    const dur = 0.55 + Math.random() * 0.18;
+    const base = 560 + Math.random() * 160;
+
+    // voiced part: a falling, wobbly shriek
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(base * 0.82, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.28, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.62, now + dur);
+
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(10 + Math.random() * 5, now);
+    lfo.frequency.linearRampToValueAtTime(16, now + dur);
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.value = 38;
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.Q.value = 3.2;
+    formant.frequency.setValueAtTime(1050, now);
+    formant.frequency.linearRampToValueAtTime(1700, now + 0.18);
+    formant.frequency.exponentialRampToValueAtTime(780, now + dur);
+
+    const voice = this.ctx.createGain();
+    voice.gain.setValueAtTime(0.0001, now);
+    voice.gain.exponentialRampToValueAtTime(0.09 * power, now + 0.035);
+    voice.gain.setValueAtTime(0.09 * power, now + dur * 0.55);
+    voice.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(formant);
+    formant.connect(voice);
+    voice.connect(this.master);
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + dur + 0.03);
+    lfo.stop(now + dur + 0.03);
+
+    // breathy rasp on top
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      data[i] = (Math.random() * 2 - 1) * (1 - t);
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const air = this.ctx.createBiquadFilter();
+    air.type = 'bandpass';
+    air.frequency.setValueAtTime(1800, now);
+    air.frequency.exponentialRampToValueAtTime(900, now + dur);
+    air.Q.value = 1.1;
+    const airGain = this.ctx.createGain();
+    airGain.gain.setValueAtTime(0.0001, now);
+    airGain.gain.exponentialRampToValueAtTime(0.025 * power, now + 0.05);
+    airGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(air);
+    air.connect(airGain);
+    airGain.connect(this.master);
+    src.start(now);
   }
 
   toggleMute() {
