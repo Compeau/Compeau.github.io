@@ -2,15 +2,21 @@ import * as THREE from 'three';
 import { clamp, damp, dampAngle, headingTo, obbCircleOverlap } from './utils.js';
 import { groundHeightAt } from './city.js';
 
-const JACKET = 0x9d4a34;
-const JACKET_DARK = 0x743324;
+const JACKET = 0x2f5f9e;
+const JACKET_DARK = 0x24466f;
 const JEANS = 0x2f3d51;
 const SKIN = 0xc08a63;
 const HAIR = 0x241b15;
 const SHOE = 0x22201e;
 
 export class Player {
-  constructor(scene, x, z, heading) {
+  constructor(scene, x, z, heading, options = {}) {
+    const shirt = options.shirt ?? JACKET;
+    const shirtDark = options.shirtDark ?? JACKET_DARK;
+    const pants = options.pants ?? JEANS;
+    const skin = options.skin ?? SKIN;
+    const hairColor = options.hair ?? HAIR;
+    const shoeColor = options.shoe ?? SHOE;
     this.scene = scene;
     this.x = x;
     this.z = z;
@@ -47,25 +53,25 @@ export class Player {
     // hips
     this.bodyGroup.add(box(0.42, 0.22, 0.28, 0x3a312c, 0, 0.96, 0));
     // torso jacket
-    this.bodyGroup.add(box(0.54, 0.62, 0.31, JACKET, 0, 1.24, 0));
+    this.bodyGroup.add(box(0.54, 0.62, 0.31, shirt, 0, 1.24, 0));
     // jacket hem
-    this.bodyGroup.add(box(0.56, 0.08, 0.33, JACKET_DARK, 0, 0.96, 0));
+    this.bodyGroup.add(box(0.56, 0.08, 0.33, shirtDark, 0, 0.96, 0));
     // zipper
     this.bodyGroup.add(box(0.035, 0.56, 0.025, 0x2a221e, 0, 1.24, 0.158));
     // collar
-    this.bodyGroup.add(box(0.3, 0.09, 0.2, JACKET_DARK, 0, 1.54, 0));
+    this.bodyGroup.add(box(0.3, 0.09, 0.2, shirtDark, 0, 1.54, 0));
     // neck
-    this.bodyGroup.add(box(0.13, 0.1, 0.13, SKIN, 0, 1.58, 0));
+    this.bodyGroup.add(box(0.13, 0.1, 0.13, skin, 0, 1.58, 0));
 
     // head
     this.head = new THREE.Group();
     this.head.position.set(0, 1.72, 0);
     this.bodyGroup.add(this.head);
-    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.172, 12, 10), mat(SKIN, 0.7));
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.172, 12, 10), mat(skin, 0.7));
     skull.scale.set(1, 1.1, 0.96);
     skull.castShadow = true;
     this.head.add(skull);
-    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.58), mat(HAIR, 0.9));
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.58), mat(hairColor, 0.9));
     hair.position.y = 0.035;
     hair.castShadow = true;
     this.head.add(hair);
@@ -89,9 +95,9 @@ export class Player {
     for (const side of [-1, 1]) {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.34, 1.47, 0);
-      const arm = new THREE.Mesh(armGeo, mat(JACKET, 0.85));
+      const arm = new THREE.Mesh(armGeo, mat(shirt, 0.85));
       arm.castShadow = true;
-      const hand = new THREE.Mesh(handGeo, mat(SKIN, 0.7));
+      const hand = new THREE.Mesh(handGeo, mat(skin, 0.7));
       hand.castShadow = true;
       pivot.add(arm, hand);
       pivot.rotation.z = side * 0.04;
@@ -108,9 +114,9 @@ export class Player {
     for (const side of [-1, 1]) {
       const pivot = new THREE.Group();
       pivot.position.set(side * 0.13, 0.9, 0);
-      const leg = new THREE.Mesh(legGeo, mat(JEANS, 0.9));
+      const leg = new THREE.Mesh(legGeo, mat(pants, 0.9));
       leg.castShadow = true;
-      const shoe = new THREE.Mesh(shoeGeo, mat(SHOE, 0.8));
+      const shoe = new THREE.Mesh(shoeGeo, mat(shoeColor, 0.8));
       shoe.castShadow = true;
       pivot.add(leg, shoe);
       this.root.add(pivot);

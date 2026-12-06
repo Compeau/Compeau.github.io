@@ -76,6 +76,9 @@ Driving:
 - Impact physics: ram other cars to send them bouncing and hopping, and clip
   pedestrians to launch them tumbling through the air. Both scale with speed.
 - Crash sounds for car impacts and a scream when a pedestrian is hit.
+- Three named, red-shirted joyriders start near you. They steal cars (including
+  yours), drive aggressively, swerve, ignore traffic rules, bail out, and hunt
+  for another car. Their names are random each session.
 - Minimap, speedometer, contextual prompts and a synthesized engine/horn.
 - Everything is generated at load time — no external assets are downloaded.
 

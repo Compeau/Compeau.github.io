@@ -169,6 +169,8 @@ export class Car {
     this.mode = mode;
     this.roll = 0;
     this.pitch = 0;
+    this.npcDriver = null;
+    this.npcTarget = null;
 
     // knockback physics used when another car rams us
     this.knockTimer = 0;
@@ -323,7 +325,7 @@ export class Car {
 
   /* ---------------------------------------------------------------- */
   updatePlayer(dt, input, world) {
-    if (this.mode !== 'driving') return;
+    if (this.mode !== 'driving' && this.mode !== 'npc') return;
 
     this.prevX = this.x;
     this.prevZ = this.z;
@@ -471,7 +473,7 @@ export class Car {
           this.vx *= 0.88;
           this.vz *= 0.88;
 
-          world.onImpact?.('car', impact);
+          world.onImpact?.('car', impact, this);
         }
       }
 
@@ -723,7 +725,7 @@ export function nearestCar(cars, x, z, maxSurfaceDist = 2.6) {
   let best = null;
   let bestD = maxSurfaceDist;
   for (const car of cars) {
-    if (car.mode === 'driving') continue;
+    if (car.mode === 'driving' || car.mode === 'npc') continue;
     if (Math.abs(car.x - x) > 8 || Math.abs(car.z - z) > 8) continue;
     const d = obbDistance(car.obb, x, z);
     if (d < bestD) {

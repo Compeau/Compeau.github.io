@@ -3,6 +3,7 @@ import { buildAtmosphere, buildCity, groundHeightAt } from './city.js';
 import { spawnParkedCars, spawnTrafficCars, nearestCar, Car } from './cars.js';
 import { Pedestrians } from './pedestrians.js';
 import { Player } from './player.js';
+import { createNpcs } from './npcs.js';
 import { Sound } from './audio.js';
 import { applyRendererSize, clamp, damp, dampAngle, makeRng } from './utils.js';
 
@@ -64,7 +65,15 @@ const world = {
   obstacles: city.obstacles,
   cars,
   playerOnFoot: { x: player.x, z: player.z },
+  playerCar: null,
 };
+
+const npcs = createNpcs(scene, player, world, 3);
+world.npcs = npcs;
+npcs.forEach((npc, i) => {
+  npc.setLabelsVisible(false);
+  npc.thinkTimer = 2.0 + i * 1.7 + Math.random() * 1.6;
+});
 
 /* ------------------------------------------------------------------ */
 /*  State                                                             */
@@ -87,8 +96,11 @@ let time = 0;
 let toastTimer = 0;
 let shake = 0;
 
-world.onImpact = (kind, intensity) => {
+world.onImpact = (kind, intensity, source) => {
+  const focus = currentCar || player;
+  const near = !source || Math.hypot(source.x - focus.x, source.z - focus.z) < 60;
   if (kind === 'car') {
+    if (!near) return;
     sound.crash(intensity);
     shake = Math.min(0.45, shake + intensity * 0.012);
   } else if (kind === 'ped') {
@@ -99,6 +111,16 @@ world.onImpact = (kind, intensity) => {
   }
 };
 peds.onHit = (intensity) => world.onImpact('ped', intensity);
+
+world.onNpcEvent = (kind, npc, car) => {
+  if (kind !== 'steal') return;
+  if (car === world.playerCar) {
+    toast(`${npc.name.toUpperCase()} STOLE YOUR CAR!`, 3000);
+  } else {
+    const near = Math.hypot(car.x - player.x, car.z - player.z) < 70;
+    if (near) toast(`${npc.name.toUpperCase()} STOLE A CAR`, 1800);
+  }
+};
 
 const $ = (id) => document.getElementById(id);
 const introEl = $('intro');
@@ -167,12 +189,23 @@ function drawMinimap() {
   }
 
   for (const car of cars) {
-    if (car === currentCar) continue;
+    if (car === currentCar || car.mode === 'npc') continue;
     const [x, y] = toMap(car.x, car.z);
     mapCtx.fillStyle = car.mode === 'traffic' ? 'rgba(220,232,236,0.7)' : 'rgba(165,180,189,0.62)';
     mapCtx.beginPath();
     mapCtx.arc(x, y, car.mode === 'traffic' ? 2.7 : 2.2, 0, Math.PI * 2);
     mapCtx.fill();
+  }
+
+  for (const npc of npcs) {
+    const [x, y] = toMap(npc.x, npc.z);
+    mapCtx.fillStyle = '#ff6050';
+    mapCtx.shadowColor = 'rgba(255,80,64,0.9)';
+    mapCtx.shadowBlur = 6;
+    mapCtx.beginPath();
+    mapCtx.arc(x, y, 3.2, 0, Math.PI * 2);
+    mapCtx.fill();
+    mapCtx.shadowBlur = 0;
   }
 
   const focus = currentCar || player;
@@ -224,6 +257,7 @@ function startGame() {
   camYaw = Math.PI;
   camPitch = 0.24;
   camDist = 5.8;
+  for (const npc of npcs) npc.setLabelsVisible(true);
   setTimeout(() => toast('NO GOAL — JUST DRIVE'), 450);
 }
 
@@ -236,8 +270,10 @@ function findNearbyCar() {
 }
 
 function enterCar(car) {
-  if (!car || mode !== 'onFoot') return;
+  if (!car || mode !== 'onFoot' || car.mode === 'npc' || car.mode === 'driving') return;
   currentCar = car;
+  world.playerCar = car;
+  car.npcTarget = null;
   car.mode = 'driving';
   if (car.speed === undefined) car.speed = 0;
   car.vx = Math.sin(car.heading) * (car.speed || 0);
@@ -267,6 +303,7 @@ function exitCar() {
   if (!currentCar || mode !== 'driving') return;
   const car = currentCar;
   car.mode = 'parked';
+  world.playerCar = car;
   car.speed = 0;
   car.vx = 0;
   car.vz = 0;
@@ -548,6 +585,8 @@ function update(dt) {
     currentCar.updatePlayer(dt, { throttle, steer, handbrake }, world);
   }
 
+  for (const npc of npcs) npc.update(dt, world);
+
   for (const car of cars) {
     if (car.mode === 'driving') continue;
     car.tickImpact(dt, world);
@@ -647,6 +686,7 @@ window.__game = {
   cars,
   city,
   peds,
+  npcs,
   world,
   start: startGame,
   enterCar,
