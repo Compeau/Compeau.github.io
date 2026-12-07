@@ -238,12 +238,12 @@ export class Plane {
       this.pitch = damp(this.pitch, 0, 4, dt);
       this.roll = damp(this.roll, 0, 4, dt);
 
-      // Space pulls the nose up once there is enough airspeed.
+      // A pulls the nose up once there is enough airspeed.
       if (climb && this.speed > 25) {
         this.grounded = false;
         this.vy = 8.5;
         this.y = ground + 0.7;
-        this.pitch = 0.18;
+        this.pitch = -0.18;
       }
     } else {
       // Airborne: throttle keeps airspeed up, bank turns the plane.
@@ -252,14 +252,16 @@ export class Plane {
       else this.speed -= 1.8 * dt;
       this.speed = clamp(this.speed, 16, 78);
 
-      const pitchTarget = climb ? 0.3 : dive ? -0.3 : 0;
+      // The model points along +Z, so a negative X rotation lifts the nose.
+      const pitchTarget = climb ? -0.3 : dive ? 0.3 : 0;
       this.pitch = damp(this.pitch, pitchTarget, 2.6, dt);
 
-      const bankTarget = -this.steer * 0.55;
+      const bankTarget = this.steer * 0.55;
       this.roll = damp(this.roll, bankTarget, 3.2, dt);
       this.heading -= this.steer * (0.45 + this.speed * 0.008) * dt;
 
-      const targetVy = Math.sin(this.pitch) * this.speed * 0.95;
+      // Nose-up is negative pitch, so invert it when deriving climb rate.
+      const targetVy = -Math.sin(this.pitch) * this.speed * 0.95;
       this.vy = damp(this.vy, targetVy, 2.2, dt);
       this.y += this.vy * dt;
 

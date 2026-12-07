@@ -90,6 +90,56 @@ npcs.forEach((npc, i) => {
 /* ------------------------------------------------------------------ */
 
 const keys = Object.create(null);
+
+/* ------------------------------------------------------------------ */
+/*  Gamepad                                                           */
+/* ------------------------------------------------------------------ */
+
+// Standard-mapping gamepad:
+//   left stick / D-pad ....... move or steer
+//   right stick .............. camera
+//   RT / LT .................. throttle / brake (analog)
+//   A ........................ jump, turbo or climb
+//   B ........................ handbrake or descend
+//   X ........................ horn
+//   Y ........................ enter / exit a vehicle
+//   Start .................... reset / respawn
+//   Back ..................... mute
+//   L3 (left stick click) .... run on foot
+const pad = {
+  connected: false,
+  id: '',
+  steer: 0,
+  move: 0,
+  throttle: 0,
+  lookX: 0,
+  lookY: 0,
+  buttons: [],
+  prevButtons: [],
+};
+
+function padAxis(value, dead = 0.18) {
+  const a = Math.abs(value || 0);
+  if (a < dead) return 0;
+  return Math.sign(value) * Math.min(1, (a - dead) / (1 - dead));
+}
+
+const padHeld = (i) => pad.connected && !!pad.buttons[i];
+
+function turnInput() {
+  const keyboard =
+    (keys.KeyD || keys.ArrowRight ? 1 : 0) -
+    (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  return clamp(keyboard + (pad.connected ? pad.steer : 0), -1, 1);
+}
+
+function throttleInput(isPlane) {
+  const keyboard = isPlane
+    ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
+    : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+  return clamp(keyboard + (pad.connected ? pad.throttle : 0), -1, 1);
+}
+
 let started = false;
 let mode = 'onFoot';
 let currentCar = null;
@@ -105,6 +155,33 @@ let lastDragAt = -10;
 let time = 0;
 let toastTimer = 0;
 let shake = 0;
+let hornKey = false;
+let hornPad = false;
+let hornSounding = false;
+
+function refreshHorn() {
+  const want = started && mode === 'driving' && (hornKey || hornPad);
+  if (want && !hornSounding) {
+    sound.startHorn();
+    hornSounding = true;
+  } else if (!want && hornSounding) {
+    sound.stopHorn();
+    hornSounding = false;
+  }
+}
+
+// Which device produced the most recent input. The bottom hint bar follows
+// this, so it shows keyboard prompts while playing with keys and swaps to
+// gamepad prompts the moment the pad is touched.
+let inputSource = 'keyboard';
+
+function setInputSource(source) {
+  if (inputSource === source) return;
+  inputSource = source;
+  if (!started) return;
+  updateHints();
+  promptKey.textContent = source === 'gamepad' ? 'Y' : 'E';
+}
 
 world.onImpact = (kind, intensity, source) => {
   const focus = currentCar || player;
@@ -140,6 +217,7 @@ const $ = (id) => document.getElementById(id);
 const introEl = $('intro');
 const hudEl = $('hud');
 const promptEl = $('prompt');
+const promptKey = $('prompt-key');
 const promptLabel = $('prompt-label');
 const speedoEl = $('speedo');
 const speedVal = $('speedo-value');
@@ -330,15 +408,22 @@ function toast(message, ms = 2100) {
 }
 
 function updateHints() {
+  const usingPad = inputSource === 'gamepad';
   if (mode === 'driving') {
     if (currentCar && currentCar.kind === 'plane') {
-      hintEl.innerHTML = '<b>W/S</b> throttle <span class="sep">·</span> <b>A/D</b> steer <span class="sep">·</span> <b>↑/↓</b> climb/descend <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
+      hintEl.innerHTML = usingPad
+        ? '<b>RT/LT</b> throttle <span class="sep">·</span> <b>STICK</b> steer <span class="sep">·</span> <b>A</b> climb <span class="sep">·</span> <b>B</b> descend <span class="sep">·</span> <b>Y</b> get out <span class="sep">·</span> <b>START</b> reset'
+        : '<b>W/S</b> throttle <span class="sep">·</span> <b>A/D</b> steer <span class="sep">·</span> <b>↑/↓</b> climb/descend <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
     } else {
-      hintEl.innerHTML = '<b>WASD</b> drive <span class="sep">·</span> <b>SPACE</b> turbo <span class="sep">·</span> <b>Q</b> handbrake <span class="sep">·</span> <b>H</b> horn <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
+      hintEl.innerHTML = usingPad
+        ? '<b>RT/LT</b> drive <span class="sep">·</span> <b>STICK</b> steer <span class="sep">·</span> <b>A</b> turbo <span class="sep">·</span> <b>B</b> handbrake <span class="sep">·</span> <b>X</b> horn <span class="sep">·</span> <b>Y</b> get out <span class="sep">·</span> <b>START</b> reset'
+        : '<b>WASD</b> drive <span class="sep">·</span> <b>SPACE</b> turbo <span class="sep">·</span> <b>Q</b> handbrake <span class="sep">·</span> <b>H</b> horn <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
     }
     speedoEl.classList.remove('hidden');
   } else {
-    hintEl.innerHTML = '<b>WASD</b> walk <span class="sep">·</span> <b>SHIFT</b> run <span class="sep">·</span> <b>SPACE</b> jump <span class="sep">·</span> drag to look <span class="sep">·</span> <b>E</b> drive/fly <span class="sep">·</span> <b>R</b> respawn';
+    hintEl.innerHTML = usingPad
+      ? '<b>STICK</b> walk <span class="sep">·</span> <b>L3</b> run <span class="sep">·</span> <b>A</b> jump <span class="sep">·</span> <b>Y</b> drive/fly <span class="sep">·</span> <b>R-STICK</b> look <span class="sep">·</span> <b>START</b> respawn'
+      : '<b>WASD</b> walk <span class="sep">·</span> <b>SHIFT</b> run <span class="sep">·</span> <b>SPACE</b> jump <span class="sep">·</span> drag to look <span class="sep">·</span> <b>E</b> drive/fly <span class="sep">·</span> <b>R</b> respawn';
     speedoEl.classList.add('hidden');
   }
 }
@@ -355,6 +440,102 @@ function startGame() {
   camDist = 5.8;
   for (const npc of npcs) npc.setLabelsVisible(true);
   setTimeout(() => toast('NO GOAL — JUST DRIVE'), 450);
+}
+
+function pollGamepad() {
+  let gp = null;
+  try {
+    const list = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const p of list) {
+      if (p && p.connected) {
+        gp = p;
+        break;
+      }
+    }
+  } catch {
+    gp = null;
+  }
+
+  const prev = pad.prevButtons || [];
+  const down = [];
+  if (gp && gp.buttons) {
+    for (let i = 0; i < gp.buttons.length; i++) {
+      const b = gp.buttons[i];
+      down[i] = !!b && (b.pressed || (b.value ?? 0) > 0.35);
+    }
+  }
+  const pressed = (i) => !!down[i] && !prev[i];
+  const released = (i) => !down[i] && !!prev[i];
+
+  pad.connected = !!gp;
+  pad.id = gp ? gp.id : '';
+  pad.buttons = down;
+  pad.prevButtons = down;
+
+  if (!gp) {
+    pad.steer = 0;
+    pad.move = 0;
+    pad.throttle = 0;
+    pad.lookX = 0;
+    pad.lookY = 0;
+    if (hornPad) {
+      hornPad = false;
+      refreshHorn();
+    }
+    if (inputSource === 'gamepad') setInputSource('keyboard');
+    return;
+  }
+
+  const axes = gp.axes || [];
+  const axis = (i) => (axes.length > i ? axes[i] : 0);
+  const dpadX = (down[15] ? 1 : 0) - (down[14] ? 1 : 0);
+  const dpadY = (down[12] ? 1 : 0) - (down[13] ? 1 : 0);
+
+  pad.steer = clamp(padAxis(axis(0)) + dpadX, -1, 1);
+  pad.move = clamp(-padAxis(axis(1)) + dpadY, -1, 1);
+  pad.lookX = padAxis(axis(2));
+  pad.lookY = padAxis(axis(3));
+
+  // Standard mapping puts the triggers on buttons 6/7. A few pads expose
+  // them as axes 4/5 instead, so accept either.
+  let rt = gp.buttons && gp.buttons[7] ? (gp.buttons[7].value ?? 0) : 0;
+  let lt = gp.buttons && gp.buttons[6] ? (gp.buttons[6].value ?? 0) : 0;
+  if (rt < 0.03 && axes.length > 5) rt = Math.max(rt, clamp((axis(5) + 1) / 2, 0, 1));
+  if (lt < 0.03 && axes.length > 4) lt = Math.max(lt, clamp((axis(4) + 1) / 2, 0, 1));
+  const trigger = clamp(rt - lt, -1, 1);
+  const stickThrottle = -padAxis(axis(1));
+  pad.throttle = Math.abs(trigger) > 0.04 ? trigger : stickThrottle;
+
+  const anyButton = down.some(Boolean);
+  const anyAxis =
+    Math.abs(axis(0)) > 0.28 || Math.abs(axis(1)) > 0.28 ||
+    Math.abs(axis(2)) > 0.28 || Math.abs(axis(3)) > 0.28;
+  if (anyButton || anyAxis || rt > 0.15 || lt > 0.15) setInputSource('gamepad');
+
+  if (!started) {
+    if (pressed(9) || pressed(0)) startGame();
+    return;
+  }
+
+  if (pressed(0) || pressed(2) || pressed(3) || pressed(7) || pressed(9)) sound.init();
+  if (pressed(9)) resetAction();
+  if (pressed(8)) toast(sound.toggleMute() ? 'SOUND OFF' : 'SOUND ON');
+  if (pressed(3)) toggleVehicle();
+  if (mode === 'onFoot' && pressed(0)) player.jump();
+
+  if (mode === 'driving') {
+    if (pressed(2)) {
+      hornPad = true;
+      refreshHorn();
+    }
+    if (released(2)) {
+      hornPad = false;
+      refreshHorn();
+    }
+  } else if (hornPad) {
+    hornPad = false;
+    refreshHorn();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -392,7 +573,11 @@ function enterCar(car) {
   driveDist = car.kind === 'plane' ? 15 : 7.8;
   sound.setDriving(true);
   updateHints();
-  toast(car.kind === 'plane' ? 'CLEARED FOR TAKEOFF — HOLD W, THEN ↑' : 'YOU HAVE THE WHEEL');
+  toast(car.kind === 'plane'
+    ? (inputSource === 'gamepad'
+      ? 'CLEARED FOR TAKEOFF — HOLD RT, THEN A'
+      : 'CLEARED FOR TAKEOFF — HOLD W, THEN ↑')
+    : 'YOU HAVE THE WHEEL');
 }
 
 function exitCar() {
@@ -433,7 +618,9 @@ function exitCar() {
   camDist = 5.8;
 
   currentCar = null;
-  sound.stopHorn();
+  hornKey = false;
+  hornPad = false;
+  refreshHorn();
   sound.setDriving(false);
   updateHints();
   toast('BACK ON FOOT');
@@ -475,6 +662,7 @@ function resetAction() {
 $('start-btn').addEventListener('click', startGame);
 
 window.addEventListener('keydown', (e) => {
+  setInputSource('keyboard');
   const handled = ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
   if (handled.includes(e.code)) e.preventDefault();
   keys[e.code] = true;
@@ -485,18 +673,26 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.repeat) return;
   if (e.code === 'KeyE') toggleVehicle();
-  else if (e.code === 'KeyH' && mode === 'driving') sound.startHorn();
+  else if (e.code === 'KeyH' && mode === 'driving') {
+    hornKey = true;
+    refreshHorn();
+  }
   else if (e.code === 'Space' && mode === 'onFoot') player.jump();
   else if (e.code === 'KeyR') resetAction();
   else if (e.code === 'KeyM') toast(sound.toggleMute() ? 'SOUND OFF' : 'SOUND ON');
 });
 window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
-  if (e.code === 'KeyH') sound.stopHorn();
+  if (e.code === 'KeyH') {
+    hornKey = false;
+    refreshHorn();
+  }
 });
 window.addEventListener('blur', () => {
   for (const k in keys) keys[k] = false;
-  sound.stopHorn();
+  hornKey = false;
+  hornPad = false;
+  refreshHorn();
   dragging = false;
   canvas.classList.remove('dragging');
 });
@@ -668,10 +864,26 @@ function updateIdleCamera(dt) {
 /*  Simulation                                                        */
 /* ------------------------------------------------------------------ */
 
+function applyPadLook(dt) {
+  const lx = pad.lookX;
+  const ly = pad.lookY;
+  if (Math.abs(lx) < 0.001 && Math.abs(ly) < 0.001) return;
+  if (mode === 'driving') {
+    driveYaw -= lx * 2.4 * dt;
+    drivePitch = clamp(drivePitch + ly * 1.5 * dt, 0.02, 0.72);
+  } else {
+    camYaw -= lx * 2.4 * dt;
+    camPitch = clamp(camPitch + ly * 1.5 * dt, 0.02, 0.95);
+  }
+  lastDragAt = time;
+}
+
 function update(dt) {
   shake = Math.max(0, shake - dt * 2.4);
-  const shift = !!(keys.ShiftLeft || keys.ShiftRight);
+  const shift = !!(keys.ShiftLeft || keys.ShiftRight) || padHeld(10);
   world.playerOnFoot = mode === 'onFoot' ? { x: player.x, z: player.z } : null;
+
+  applyPadLook(dt);
 
   if (mode === 'onFoot') {
     let ix = 0;
@@ -680,6 +892,10 @@ function update(dt) {
     if (keys.KeyS || keys.ArrowDown) iz -= 1;
     if (keys.KeyA || keys.ArrowLeft) ix -= 1;
     if (keys.KeyD || keys.ArrowRight) ix += 1;
+    if (pad.connected) {
+      ix += pad.steer;
+      iz += pad.move;
+    }
 
     const fx = -Math.sin(camYaw);
     const fz = -Math.cos(camYaw);
@@ -690,21 +906,22 @@ function update(dt) {
     player.update(dt, mx, mz, shift, world);
   } else if (mode === 'driving' && currentCar) {
     const isPlane = currentCar.kind === 'plane';
-    const throttle = isPlane
-      ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
-      : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
-    const steer = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    const throttle = throttleInput(isPlane);
+    const steer = turnInput();
     if (isPlane) {
       currentCar.updatePlayer(dt, {
         throttle,
         steer,
-        climb: !!keys.ArrowUp,
-        dive: !!keys.ArrowDown,
+        climb: !!keys.ArrowUp || padHeld(0),
+        dive: !!keys.ArrowDown || padHeld(1),
       }, world);
     } else {
-      const handbrake = !!keys.KeyQ;
-      const turbo = !!keys.Space;
-      currentCar.updatePlayer(dt, { throttle, steer, handbrake, turbo }, world);
+      currentCar.updatePlayer(dt, {
+        throttle,
+        steer,
+        handbrake: !!keys.KeyQ || padHeld(1),
+        turbo: !!keys.Space || padHeld(0),
+      }, world);
     }
   }
 
@@ -735,17 +952,14 @@ function update(dt) {
   updateHud();
 
   const carSpeed = currentCar ? currentCar.speed : 0;
-  const throttle = currentCar
-    ? currentCar.kind === 'plane'
-      ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
-      : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0)
-    : 0;
+  const throttle = currentCar ? throttleInput(currentCar.kind === 'plane') : 0;
   sound.update(carSpeed, throttle);
 }
 
 function updateHud() {
   if (mode === 'driving' && currentCar) {
     promptEl.classList.remove('hidden');
+    promptKey.textContent = inputSource === 'gamepad' ? 'Y' : 'E';
     const isPlane = currentCar.kind === 'plane';
     promptLabel.textContent = isPlane
       ? (currentCar.grounded ? 'GET OUT' : 'LAND TO EXIT')
@@ -760,9 +974,9 @@ function updateHud() {
         : (currentCar.vy > 2 ? 'CLIMBING' : currentCar.vy < -2 ? 'DESCENDING' : 'FLYING');
     } else {
       gearEl.textContent = currentCar.speed < -0.3 ? 'R' : 'D';
-      stateEl.textContent = keys.KeyQ
+      stateEl.textContent = (keys.KeyQ || padHeld(1))
         ? 'HANDBRAKE'
-        : (keys.Space && kmh > 2 ? 'TURBO' : (kmh < 1 ? 'IDLING' : 'DRIVING'));
+        : ((keys.Space || padHeld(0)) && kmh > 2 ? 'TURBO' : (kmh < 1 ? 'IDLING' : 'DRIVING'));
     }
   } else {
     const nearby = findNearbyCar();
@@ -786,6 +1000,7 @@ camPos.copy(player.cameraTarget).add(new THREE.Vector3(0.1, 2.4, 7));
 
 function frame() {
   requestAnimationFrame(frame);
+  pollGamepad();
   const dt = Math.min(clock.getDelta(), 0.05);
   time += dt;
 
@@ -836,6 +1051,9 @@ window.__game = {
   peds,
   npcs,
   world,
+  pad,
+  pollGamepad,
+  update,
   start: startGame,
   enterCar,
   exitCar,
