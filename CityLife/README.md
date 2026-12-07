@@ -81,16 +81,16 @@ Gamepad (standard mapping — Xbox-style, DualSense, DualShock, etc.):
 
 | Input | On foot | In a car | In a plane |
 | --- | --- | --- | --- |
-| Left stick / D-pad | Walk | Steer | Steer |
+| Left stick / D-pad | Walk | Steer | Steer; push down to climb, up to descend |
 | Right stick | Look around | Orbit camera | Orbit camera |
-| Right trigger / left trigger | — | Throttle / brake + reverse | Throttle / slow down |
-| `A` | Jump | Turbo (hold) | Climb (hold) |
-| `B` | — | Handbrake (hold) | Descend (hold) |
+| Right trigger | Sprint | Throttle | Throttle |
+| Left trigger | — | Brake + reverse | Slow down |
+| `A` | Jump | Turbo (hold) | — |
+| `B` | — | Handbrake (hold) | — |
 | `X` | — | Horn (hold) | Horn (hold) |
 | `Y` | Enter the nearest car or plane | Get out | Get out, once landed |
 | `Start` | Respawn at the start | Reset the car onto the road | Reset the plane to the runway |
 | `Back` | Mute / unmute | Mute / unmute | Mute / unmute |
-| Left stick click (`L3`) | Run | — | — |
 
 Gamepads are picked up automatically. The bottom control guide and the `E`
 prompt follow whichever device you used last, so they switch between keyboard
@@ -116,7 +116,7 @@ and gamepad labels as you play.
 - 672 pedestrians walking the sidewalks.
 - On-foot character with camera orbit, sprinting and collisions.
 - Keyboard, mouse and standard gamepad controls — including analog steering,
-  triggers for throttle and brake, and automatic on-screen button prompts.
+  triggers for throttle, brake and sprint, and automatic on-screen prompts.
 - Arcade driving with acceleration, steering, handbrake slides and collisions
   against buildings, cars, trees and street furniture.
 - Trees and street lamps are destructible: hit one hard enough with a car and it

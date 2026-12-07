@@ -96,7 +96,9 @@ export function createCarMesh(type, bodyColor) {
 
   // cabin glass and roof
   geos.push(box(cabW, s.cabH, cabL, 0, cabBottom + s.cabH / 2, L * s.cabZ, glass));
-  geos.push(box(cabW * 0.92, 0.07, cabL * 0.92, 0, roofY, L * s.cabZ, bodyColor));
+  if (type !== 'sports') {
+    geos.push(box(cabW * 0.92, 0.07, cabL * 0.92, 0, roofY, L * s.cabZ, bodyColor));
+  }
   // pillars
   geos.push(box(0.07, s.cabH, 0.18, cabW / 2 - 0.01, cabBottom + s.cabH / 2, L * s.cabZ + cabL / 2 - 0.05, bodyColor));
   geos.push(box(0.07, s.cabH, 0.18, -cabW / 2 + 0.01, cabBottom + s.cabH / 2, L * s.cabZ + cabL / 2 - 0.05, bodyColor));
@@ -138,11 +140,11 @@ export function createCarMesh(type, bodyColor) {
     geos.push(box(W * 0.86, 0.06, L * 0.34, 0, roofY + 0.1, -L * 0.18, '#9a9d9c'));
   }
   if (type === 'sports') {
-    // convertible: soft top and exposed door frames
-    const softTop = new THREE.CylinderGeometry(1.15, 0.25, 0.7, 8);
-    softTop.rotateZ(Math.PI / 2);
-    softTop.translate(0, roofY - 0.3, L * s.cabZ + cabL * 0.34);
-    geos.push(paintGeo(softTop, '#d9d3c6')); // soft fabric top
+    // Convertible: a low fabric roof that stays inside the cabin footprint.
+    // The old tapered cylinder stuck up through the body and produced
+    // stray polygons.
+    geos.push(box(cabW * 0.94, 0.11, cabL * 0.94, 0, roofY + 0.02, L * s.cabZ, '#d9d3c6'));
+    geos.push(box(cabW * 0.86, 0.05, cabL * 0.84, 0, roofY + 0.1, L * s.cabZ, '#c4beb1'));
   }
 
   const geo = mergeGeometries(geos, false);

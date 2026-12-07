@@ -177,7 +177,7 @@ export class Player {
   update(dt, moveX, moveZ, run, world) {
     const len = Math.hypot(moveX, moveZ);
     this.moving = len > 0.01;
-    const targetSpeed = this.moving ? (run ? 5.9 : 3.15) : 0;
+    const targetSpeed = this.moving ? (run ? 7.8 : 3.15) : 0;
     let dx = 0, dz = 0;
     if (this.moving) {
       dx = moveX / len;

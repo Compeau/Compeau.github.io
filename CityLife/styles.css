@@ -386,6 +386,11 @@ canvas#scene.dragging { cursor: grabbing; }
   font-weight: 800;
   letter-spacing: 0.18em;
 }
+.pad-plane {
+  display: inline-block;
+  margin-top: 5px;
+  color: rgba(233, 226, 213, 0.72);
+}
 kbd {
   display: inline-grid;
   place-items: center;

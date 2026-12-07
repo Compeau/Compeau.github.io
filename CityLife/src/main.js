@@ -96,22 +96,22 @@ const keys = Object.create(null);
 /* ------------------------------------------------------------------ */
 
 // Standard-mapping gamepad:
-//   left stick / D-pad ....... move or steer
+//   left stick / D-pad ....... move, steer or plane climb/descend
 //   right stick .............. camera
-//   RT / LT .................. throttle / brake (analog)
-//   A ........................ jump, turbo or climb
-//   B ........................ handbrake or descend
+//   RT / LT .................. sprint, throttle / brake (analog)
+//   A ........................ jump or turbo
+//   B ........................ handbrake
 //   X ........................ horn
 //   Y ........................ enter / exit a vehicle
 //   Start .................... reset / respawn
 //   Back ..................... mute
-//   L3 (left stick click) .... run on foot
 const pad = {
   connected: false,
   id: '',
   steer: 0,
   move: 0,
   throttle: 0,
+  trigger: 0,
   lookX: 0,
   lookY: 0,
   buttons: [],
@@ -137,7 +137,10 @@ function throttleInput(isPlane) {
   const keyboard = isPlane
     ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
     : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
-  return clamp(keyboard + (pad.connected ? pad.throttle : 0), -1, 1);
+  // Planes use the triggers for throttle so the left stick's vertical axis
+  // is free for climb / descend.
+  const gamepad = isPlane ? pad.trigger : pad.throttle;
+  return clamp(keyboard + (pad.connected ? gamepad : 0), -1, 1);
 }
 
 let started = false;
@@ -412,7 +415,7 @@ function updateHints() {
   if (mode === 'driving') {
     if (currentCar && currentCar.kind === 'plane') {
       hintEl.innerHTML = usingPad
-        ? '<b>RT/LT</b> throttle <span class="sep">·</span> <b>STICK</b> steer <span class="sep">·</span> <b>A</b> climb <span class="sep">·</span> <b>B</b> descend <span class="sep">·</span> <b>Y</b> get out <span class="sep">·</span> <b>START</b> reset'
+        ? '<b>RT/LT</b> throttle <span class="sep">·</span> <b>STICK</b> steer <span class="sep">·</span> <b>STICK ↓/↑</b> climb/descend <span class="sep">·</span> <b>Y</b> get out <span class="sep">·</span> <b>START</b> reset'
         : '<b>W/S</b> throttle <span class="sep">·</span> <b>A/D</b> steer <span class="sep">·</span> <b>↑/↓</b> climb/descend <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
     } else {
       hintEl.innerHTML = usingPad
@@ -422,7 +425,7 @@ function updateHints() {
     speedoEl.classList.remove('hidden');
   } else {
     hintEl.innerHTML = usingPad
-      ? '<b>STICK</b> walk <span class="sep">·</span> <b>L3</b> run <span class="sep">·</span> <b>A</b> jump <span class="sep">·</span> <b>Y</b> drive/fly <span class="sep">·</span> <b>R-STICK</b> look <span class="sep">·</span> <b>START</b> respawn'
+      ? '<b>STICK</b> walk <span class="sep">·</span> <b>RT</b> run <span class="sep">·</span> <b>A</b> jump <span class="sep">·</span> <b>Y</b> drive/fly <span class="sep">·</span> <b>R-STICK</b> look <span class="sep">·</span> <b>START</b> respawn'
       : '<b>WASD</b> walk <span class="sep">·</span> <b>SHIFT</b> run <span class="sep">·</span> <b>SPACE</b> jump <span class="sep">·</span> drag to look <span class="sep">·</span> <b>E</b> drive/fly <span class="sep">·</span> <b>R</b> respawn';
     speedoEl.classList.add('hidden');
   }
@@ -476,6 +479,7 @@ function pollGamepad() {
     pad.steer = 0;
     pad.move = 0;
     pad.throttle = 0;
+    pad.trigger = 0;
     pad.lookX = 0;
     pad.lookY = 0;
     if (hornPad) {
@@ -504,6 +508,7 @@ function pollGamepad() {
   if (lt < 0.03 && axes.length > 4) lt = Math.max(lt, clamp((axis(4) + 1) / 2, 0, 1));
   const trigger = clamp(rt - lt, -1, 1);
   const stickThrottle = -padAxis(axis(1));
+  pad.trigger = trigger;
   pad.throttle = Math.abs(trigger) > 0.04 ? trigger : stickThrottle;
 
   const anyButton = down.some(Boolean);
@@ -575,7 +580,7 @@ function enterCar(car) {
   updateHints();
   toast(car.kind === 'plane'
     ? (inputSource === 'gamepad'
-      ? 'CLEARED FOR TAKEOFF — HOLD RT, THEN A'
+      ? 'CLEARED FOR TAKEOFF — HOLD RT, THEN STICK DOWN'
       : 'CLEARED FOR TAKEOFF — HOLD W, THEN ↑')
     : 'YOU HAVE THE WHEEL');
 }
@@ -880,7 +885,7 @@ function applyPadLook(dt) {
 
 function update(dt) {
   shake = Math.max(0, shake - dt * 2.4);
-  const shift = !!(keys.ShiftLeft || keys.ShiftRight) || padHeld(10);
+  const shift = !!(keys.ShiftLeft || keys.ShiftRight) || (pad.connected && pad.trigger > 0.35);
   world.playerOnFoot = mode === 'onFoot' ? { x: player.x, z: player.z } : null;
 
   applyPadLook(dt);
@@ -909,11 +914,14 @@ function update(dt) {
     const throttle = throttleInput(isPlane);
     const steer = turnInput();
     if (isPlane) {
+      // Left stick down climbs, left stick up descends. pad.move is already
+      // inverted for stick-up, so invert it once more for climb intent.
+      const stickClimb = pad.connected ? -pad.move : 0;
       currentCar.updatePlayer(dt, {
         throttle,
         steer,
-        climb: !!keys.ArrowUp || padHeld(0),
-        dive: !!keys.ArrowDown || padHeld(1),
+        climb: !!keys.ArrowUp || stickClimb > 0.25,
+        dive: !!keys.ArrowDown || stickClimb < -0.25,
       }, world);
     } else {
       currentCar.updatePlayer(dt, {
