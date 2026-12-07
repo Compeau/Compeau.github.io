@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import { makeRng, clamp, damp, makeObb, obbCircleOverlap } from './utils.js';
-import { blockCenter, groundHeightAt, CITY, isAirportBlock } from './city.js';
+import { blockCenter, groundHeightAt, CITY, isAirportBlock, isGroveBlock } from './city.js';
 
 const SHIRTS = [
   '#c25b45', '#3f6f8f', '#d8c3a2', '#5a7a54', '#8b5d83', '#d2a24a',
@@ -98,9 +98,10 @@ export class Pedestrians {
     for (let i = 0; i < count; i++) {
       let bi = rng.int(0, CITY.grid - 1);
       let bj = rng.int(0, CITY.grid - 1);
-      // Nobody strolls down the active runway; keep the airfield clear.
+      // Nobody strolls down the active runway or through the dense grove;
+      // keep those districts clear.
       let tries = 0;
-      while (isAirportBlock(bi, bj) && tries++ < 20) {
+      while ((isAirportBlock(bi, bj) || isGroveBlock(bi, bj)) && tries++ < 20) {
         bi = rng.int(0, CITY.grid - 1);
         bj = rng.int(0, CITY.grid - 1);
       }

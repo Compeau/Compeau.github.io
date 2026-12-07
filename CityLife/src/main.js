@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildAtmosphere, buildCity, groundHeightAt, CITY, isParkBlock, isAirportBlock, PARK, AIRPORT } from './city.js';
+import { buildAtmosphere, buildCity, groundHeightAt, CITY, isParkBlock, isGroveBlock, isAirportBlock, PARK, AIRPORT } from './city.js';
 import { spawnParkedCars, spawnTrafficCars, nearestCar, Car } from './cars.js';
 import { Plane } from './planes.js';
 import { Pedestrians } from './pedestrians.js';
@@ -112,7 +112,7 @@ world.onImpact = (kind, intensity, source) => {
   if (kind === 'car') {
     if (!near) return;
     sound.crash(intensity);
-    shake = Math.min(0.45, shake + intensity * 0.012);
+    shake = Math.min(0.6, shake + intensity * 0.018);
   } else if (kind === 'ped') {
     sound.scream(intensity);
     shake = Math.min(0.18, shake + intensity * 0.003);
@@ -193,7 +193,9 @@ mapBase.height = MAP_BASE_PX;
     const w = CITY.blockSize * MAP_BASE_SCALE;
     ctx.fillStyle = isParkBlock(b.bi, b.bj)
       ? '#3d6b41'
-      : isAirportBlock(b.bi, b.bj) ? '#4b535a' : '#39434a';
+      : isGroveBlock(b.bi, b.bj)
+        ? '#467a3e'
+        : isAirportBlock(b.bi, b.bj) ? '#4b535a' : '#39434a';
     ctx.beginPath();
     ctx.roundRect(x, y, w, w, 3.5);
     ctx.fill();
@@ -330,7 +332,7 @@ function toast(message, ms = 2100) {
 function updateHints() {
   if (mode === 'driving') {
     if (currentCar && currentCar.kind === 'plane') {
-      hintEl.innerHTML = '<b>W/S</b> throttle <span class="sep">·</span> <b>A/D</b> steer <span class="sep">·</span> <b>SPACE</b> climb <span class="sep">·</span> <b>SHIFT</b> descend <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
+      hintEl.innerHTML = '<b>W/S</b> throttle <span class="sep">·</span> <b>A/D</b> steer <span class="sep">·</span> <b>↑/↓</b> climb/descend <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
     } else {
       hintEl.innerHTML = '<b>WASD</b> drive <span class="sep">·</span> <b>SPACE</b> turbo <span class="sep">·</span> <b>Q</b> handbrake <span class="sep">·</span> <b>H</b> horn <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
     }
@@ -390,7 +392,7 @@ function enterCar(car) {
   driveDist = car.kind === 'plane' ? 15 : 7.8;
   sound.setDriving(true);
   updateHints();
-  toast(car.kind === 'plane' ? 'CLEARED FOR TAKEOFF — HOLD W, THEN SPACE' : 'YOU HAVE THE WHEEL');
+  toast(car.kind === 'plane' ? 'CLEARED FOR TAKEOFF — HOLD W, THEN ↑' : 'YOU HAVE THE WHEEL');
 }
 
 function exitCar() {
@@ -687,14 +689,17 @@ function update(dt) {
     const mz = fz * iz + rz * ix;
     player.update(dt, mx, mz, shift, world);
   } else if (mode === 'driving' && currentCar) {
-    const throttle = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+    const isPlane = currentCar.kind === 'plane';
+    const throttle = isPlane
+      ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
+      : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const steer = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-    if (currentCar.kind === 'plane') {
+    if (isPlane) {
       currentCar.updatePlayer(dt, {
         throttle,
         steer,
-        climb: !!keys.Space,
-        dive: !!(keys.ShiftLeft || keys.ShiftRight),
+        climb: !!keys.ArrowUp,
+        dive: !!keys.ArrowDown,
       }, world);
     } else {
       const handbrake = !!keys.KeyQ;
@@ -731,7 +736,9 @@ function update(dt) {
 
   const carSpeed = currentCar ? currentCar.speed : 0;
   const throttle = currentCar
-    ? (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0)
+    ? currentCar.kind === 'plane'
+      ? (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
+      : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0)
     : 0;
   sound.update(carSpeed, throttle);
 }

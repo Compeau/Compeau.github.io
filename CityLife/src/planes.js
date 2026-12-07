@@ -229,7 +229,7 @@ export class Plane {
 
       this.speed = clamp(this.speed, 0, 58);
       const turnRate = clamp(this.speed / 9, 0.15, 1.1);
-      this.heading += this.steer * turnRate * dt;
+      this.heading -= this.steer * turnRate * dt;
 
       this.x += Math.sin(this.heading) * this.speed * dt;
       this.z += Math.cos(this.heading) * this.speed * dt;
@@ -257,7 +257,7 @@ export class Plane {
 
       const bankTarget = -this.steer * 0.55;
       this.roll = damp(this.roll, bankTarget, 3.2, dt);
-      this.heading += this.steer * (0.45 + this.speed * 0.008) * dt;
+      this.heading -= this.steer * (0.45 + this.speed * 0.008) * dt;
 
       const targetVy = Math.sin(this.pitch) * this.speed * 0.95;
       this.vy = damp(this.vy, targetVy, 2.2, dt);

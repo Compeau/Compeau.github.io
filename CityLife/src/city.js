@@ -48,6 +48,34 @@ export function inPark(x, z) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Woodland grove                                                    */
+/* ------------------------------------------------------------------ */
+
+// A second green space: an open glade ringed by dense trees, just east of
+// the spawn block. It replaces four city blocks and has no streets through it.
+export const GROVE = {
+  iMin: 7,
+  iMax: 8,
+  jMin: 6,
+  jMax: 7,
+  height: 0.0,
+};
+GROVE.minX = blockCenter(GROVE.iMin) - CITY.blockHalf;
+GROVE.maxX = blockCenter(GROVE.iMax) + CITY.blockHalf;
+GROVE.minZ = blockCenter(GROVE.jMin) - CITY.blockHalf;
+GROVE.maxZ = blockCenter(GROVE.jMax) + CITY.blockHalf;
+GROVE.cx = (GROVE.minX + GROVE.maxX) / 2;
+GROVE.cz = (GROVE.minZ + GROVE.maxZ) / 2;
+
+export function isGroveBlock(i, j) {
+  return i >= GROVE.iMin && i <= GROVE.iMax && j >= GROVE.jMin && j <= GROVE.jMax;
+}
+
+export function inGrove(x, z) {
+  return x >= GROVE.minX && x <= GROVE.maxX && z >= GROVE.minZ && z <= GROVE.maxZ;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Airport                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -91,6 +119,7 @@ export function inAirport(x, z) {
 export function inDistrictCore(x, z) {
   return (
     (x > PARK.minX + 1 && x < PARK.maxX - 1 && z > PARK.minZ + 1 && z < PARK.maxZ - 1) ||
+    (x > GROVE.minX + 1 && x < GROVE.maxX - 1 && z > GROVE.minZ + 1 && z < GROVE.maxZ - 1) ||
     (x > AIRPORT.minX + 1 && x < AIRPORT.maxX - 1 && z > AIRPORT.minZ + 1 && z < AIRPORT.maxZ - 1)
   );
 }
@@ -136,6 +165,10 @@ for (let j = 0; j < CITY.grid; j++) {
       BLOCK_HEIGHTS[i * CITY.grid + j] = PARK.height;
       continue;
     }
+    if (isGroveBlock(i, j)) {
+      BLOCK_HEIGHTS[i * CITY.grid + j] = GROVE.height;
+      continue;
+    }
     if (isAirportBlock(i, j)) {
       BLOCK_HEIGHTS[i * CITY.grid + j] = AIRPORT.height;
       continue;
@@ -163,9 +196,10 @@ export function blockElevation(i, j) {
 
 /** Height of the ground surface, including raised sidewalks. */
 export function groundHeightAt(x, z) {
-  // Parks and the airport are single continuous surfaces, so their former
-  // internal streets must not dip below the lawn/tarmac.
+  // Parks, woodland and the airport are single continuous surfaces, so their
+  // former internal streets must not dip below the lawn/tarmac.
   if (inPark(x, z)) return PARK.height + CITY.sidewalkY;
+  if (inGrove(x, z)) return GROVE.height + CITY.sidewalkY;
   if (inAirport(x, z)) return AIRPORT.height + CITY.sidewalkY;
 
   const rawI = Math.round((x - CITY.blockOffset) / CITY.pitch);
@@ -184,8 +218,9 @@ export function groundHeightAt(x, z) {
 
 /** Height of the underlying terrain mesh (flat across each city block). */
 export function terrainHeightAt(x, z) {
-  // Keep the terrain under parkland and the airfield perfectly flat.
+  // Keep the terrain under parkland, woodland and the airfield flat.
   if (inPark(x, z)) return PARK.height;
+  if (inGrove(x, z)) return GROVE.height;
   if (inAirport(x, z)) return AIRPORT.height;
 
   const rawI = Math.round((x - CITY.blockOffset) / CITY.pitch);
@@ -948,6 +983,10 @@ export function buildCity(scene, renderer, aniso) {
         continue;
       }
 
+      if (isGroveBlock(bi, bj)) {
+        continue;
+      }
+
       if (isAirportBlock(bi, bj)) {
         continue;
       }
@@ -1117,6 +1156,80 @@ export function buildCity(scene, renderer, aniso) {
       paint(edge, 0xd7d0bd);
       edge.translate(PARK.cx + dx, parkY + 0.05, PARK.cz + dz);
       curbGeos.push(edge);
+    }
+  }
+
+  /* -------- woodland grove -------- */
+  {
+    const groveY = GROVE.height + CITY.sidewalkY;
+    const w = GROVE.maxX - GROVE.minX;
+    const d = GROVE.maxZ - GROVE.minZ;
+
+    // Continuous lawn across all four blocks, including the removed streets.
+    const carpet = new THREE.BoxGeometry(w, 0.4, d);
+    paint(carpet, 0x557f45);
+    carpet.translate(GROVE.cx, groveY + 0.018 - 0.2, GROVE.cz);
+    lawnGeos.push(carpet);
+
+    const patches = [
+      [-24, 22, 18, 0x628c4e],
+      [23, -20, 16, 0x4b7440],
+      [6, 27, 13, 0x6b9556],
+    ];
+    for (const [dx, dz, r, color] of patches) {
+      const patch = new THREE.CircleGeometry(r, 24);
+      patch.rotateX(-Math.PI / 2);
+      paint(patch, color);
+      patch.translate(GROVE.cx + dx, groveY + 0.019, GROVE.cz + dz);
+      lawnGeos.push(patch);
+    }
+
+    // Low stone edging around the outside, like the park.
+    for (const [dx, dz, ew, ed] of [
+      [0, d / 2 - 0.2, w, 0.45], [0, -d / 2 + 0.2, w, 0.45],
+      [w / 2 - 0.2, 0, 0.45, d], [-w / 2 + 0.2, 0, 0.45, d],
+    ]) {
+      const edge = new THREE.BoxGeometry(ew, 0.24, ed);
+      paint(edge, 0xd7d0bd);
+      edge.translate(GROVE.cx + dx, groveY + 0.05, GROVE.cz + dz);
+      curbGeos.push(edge);
+    }
+
+    // A small open glade in the middle, ringed by benches and dense trees.
+    for (let a = 0; a < 4; a++) {
+      const ang = (a / 4) * Math.PI * 2 + 0.4;
+      addBench(
+        GROVE.cx + Math.sin(ang) * 9.0,
+        GROVE.cz + Math.cos(ang) * 9.0,
+        ang + Math.PI,
+        groveY
+      );
+    }
+
+    for (let n = 0; n < 7; n++) {
+      const ang = rng.range(0, Math.PI * 2);
+      const rad = rng.range(11.5, 15.5);
+      const fx = GROVE.cx + Math.sin(ang) * rad;
+      const fz = GROVE.cz + Math.cos(ang) * rad;
+      const shrub = new THREE.SphereGeometry(rng.range(0.8, 1.3), 7, 5);
+      shrub.scale(1.2, 0.85, 1.2);
+      paint(shrub, rng.pick([0x4f7a43, 0x5c8a4b, 0x466d3d]));
+      shrub.translate(fx, groveY + 0.5, fz);
+      detailGeos.push(shrub);
+    }
+
+    // Lots of trees, kept out of the central clearing and spaced apart so
+    // the grove reads as woodland rather than a solid green wall.
+    const planted = [];
+    let attempts = 0;
+    while (planted.length < 58 && attempts < 1200) {
+      attempts++;
+      const tx = rng.range(GROVE.minX + 3.2, GROVE.maxX - 3.2);
+      const tz = rng.range(GROVE.minZ + 3.2, GROVE.maxZ - 3.2);
+      if (Math.hypot(tx - GROVE.cx, tz - GROVE.cz) < 12.4) continue;
+      if (planted.some((t) => Math.hypot(t.x - tx, t.z - tz) < 4.3)) continue;
+      planted.push({ x: tx, z: tz });
+      addTree(tx, tz, groveY, rng.range(1.0, 1.6));
     }
   }
 
@@ -1488,6 +1601,7 @@ export function buildCity(scene, renderer, aniso) {
     terrainHeightAt,
     blockElevation,
     park: PARK,
+    grove: GROVE,
     airport: AIRPORT,
   };
 }

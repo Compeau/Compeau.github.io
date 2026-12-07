@@ -70,9 +70,9 @@ Flying:
 | Key | Action |
 | --- | --- |
 | `W` / `S` | Throttle up / down |
-| `A` / `D` | Steer, bank in the air |
-| `SPACE` | Climb (after takeoff speed) |
-| `Shift` | Descend |
+| `A` / `D` or `←` / `→` | Steer, bank in the air |
+| `↑` | Climb (after takeoff speed) |
+| `↓` | Descend |
 | `E` | Get out, once landed |
 | `R` | Reset the plane to the runway |
 | `M` | Mute / unmute |
@@ -87,8 +87,10 @@ Flying:
 - A big grassy park district in place of nine city blocks: open lawns with no
   roads through them, scattered trees, benches, flower shrubs, and a fountain
   pond at its centre.
+- A second woodland green space: an open grassy glade ringed by dozens of
+  trees, with benches and no roads through it.
 - An airport district with a runway, apron, hangar, terminal, control tower,
-  windsock and four flyable planes. Hold `W` to build speed, then `SPACE` to
+  windsock and four flyable planes. Hold `W` to build speed, then `↑` to
   take off.
 - 600 cars (including sports cars and convertibles): parked cars plus live AI
   traffic that follows the road grid.
@@ -106,8 +108,8 @@ Flying:
 - Three named, red-shirted joyriders start near you. They steal cars (including
   yours), drive aggressively, swerve, ignore traffic rules, bail out, and hunt
   for another car. Their names are random each session.
-- Zoomed local minimap (five blocks across) showing the park and airport,
-  speedometer, contextual prompts and a synthesized engine/horn.
+- Zoomed local minimap (five blocks across) showing the park, woodland and
+  airport, speedometer, contextual prompts and a synthesized engine/horn.
 - Everything is generated at load time — no external assets are downloaded.
 
 ## Notes

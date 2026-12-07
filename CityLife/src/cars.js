@@ -4,7 +4,7 @@ import {
   clamp, damp, wrapPi, headingTo, makeObb, obbOverlap, obbCircleOverlap, obbDistance, obbRadius,
 } from './utils.js';
 import {
-  groundHeightAt, CITY, isParkBlock, isAirportBlock, isBlockedRoadNode, nearestOpenNode,
+  groundHeightAt, CITY, isParkBlock, isGroveBlock, isAirportBlock, isBlockedRoadNode, nearestOpenNode,
   inDistrictCore,
 } from './city.js';
 
@@ -697,8 +697,9 @@ export function spawnParkedCars(scene, rng, blocks, avoid) {
   const types = ['sedan', 'sedan', 'sedan', 'hatch', 'hatch', 'sport', 'sports', 'van', 'taxi'];
 
   for (const block of blocks) {
-    // Parkland and the airport apron have no street parking.
-    if (isParkBlock(block.bi, block.bj) || isAirportBlock(block.bi, block.bj)) continue;
+    // Parkland, woodland and the airport apron have no street parking.
+    if (isParkBlock(block.bi, block.bj) || isGroveBlock(block.bi, block.bj) ||
+        isAirportBlock(block.bi, block.bj)) continue;
     const edges = [];
     const edgeCount = rng.chance(0.7) ? 1 : 2;
     const pool = [0, 1, 2, 3];

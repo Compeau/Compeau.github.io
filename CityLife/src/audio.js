@@ -19,21 +19,22 @@ export class Sound {
     this.master.gain.value = this.muted ? 0 : 0.5;
     this.master.connect(this.ctx.destination);
 
-    // electric-ish engine hum
+    // low, rounded engine rumble — deliberately no high whine, even at
+    // turbo / full aircraft speed
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 420;
-    filter.Q.value = 2.5;
+    filter.frequency.value = 220;
+    filter.Q.value = 0.7;
     const osc1 = this.ctx.createOscillator();
     osc1.type = 'sawtooth';
-    osc1.frequency.value = 52;
+    osc1.frequency.value = 34;
     const osc2 = this.ctx.createOscillator();
     osc2.type = 'triangle';
-    osc2.frequency.value = 104;
+    osc2.frequency.value = 68;
     const sub = this.ctx.createGain();
-    sub.gain.value = 0.45;
+    sub.gain.value = 0.55;
     osc1.connect(filter);
     osc2.connect(sub);
     sub.connect(filter);
@@ -53,12 +54,13 @@ export class Sound {
     if (!this.engine) return;
     const now = this.ctx.currentTime;
     const abs = Math.abs(speed);
-    const targetGain = this.driving ? 0.035 + Math.min(abs / 30, 1) * 0.05 + Math.abs(throttle) * 0.012 : 0;
+    const load = Math.min(1, abs / 58);
+    const targetGain = this.driving ? 0.045 + load * 0.045 + Math.abs(throttle) * 0.012 : 0;
     this.engine.gain.gain.setTargetAtTime(targetGain, now, 0.12);
-    const freq = 42 + abs * 8.2 + (throttle > 0 ? 8 : 0);
+    const freq = 32 + abs * 1.75 + (throttle > 0 ? 7 : 0);
     this.engine.osc1.frequency.setTargetAtTime(freq, now, 0.09);
-    this.engine.osc2.frequency.setTargetAtTime(freq * 2.02, now, 0.09);
-    this.engine.filter.frequency.setTargetAtTime(260 + abs * 38 + (throttle > 0 ? 160 : 0), now, 0.1);
+    this.engine.osc2.frequency.setTargetAtTime(freq * 2.01, now, 0.09);
+    this.engine.filter.frequency.setTargetAtTime(165 + abs * 6.2 + (throttle > 0 ? 70 : 0), now, 0.1);
   }
 
   startHorn() {
@@ -144,42 +146,71 @@ export class Sound {
   crash(intensity = 1) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    const power = Math.min(1, 0.25 + intensity / 26);
-    const dur = 0.18 + power * 0.16;
+    const power = Math.min(1, 0.32 + intensity / 18);
+    const crunchDur = 0.16 + power * 0.14;
 
-    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    // Initial crunch: broadband noise snapping down in pitch.
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * crunchDur));
     const burst = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = burst.getChannelData(0);
     for (let i = 0; i < len; i++) {
       const t = i / len;
-      data[i] = (Math.random() * 2 - 1) * (1 - t) * (1 - t);
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 1.8);
     }
-
     const src = this.ctx.createBufferSource();
     src.buffer = burst;
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(640 + intensity * 26, now);
+    filter.type = 'bandpass';
+    filter.Q.value = 0.8;
+    filter.frequency.setValueAtTime(1650 + Math.min(intensity, 40) * 30, now);
+    filter.frequency.exponentialRampToValueAtTime(360, now + crunchDur);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.exponentialRampToValueAtTime(0.16 * power, now + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    g.gain.exponentialRampToValueAtTime(0.2 * power, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + crunchDur);
     src.connect(filter);
     filter.connect(g);
     g.connect(this.master);
     src.start(now);
 
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(74, now);
-    osc.frequency.exponentialRampToValueAtTime(36, now + 0.2);
-    const og = this.ctx.createGain();
-    og.gain.setValueAtTime(0.06 * power, now);
-    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-    osc.connect(og);
-    og.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.26);
+    // Heavy low thud — the weight of two cars meeting.
+    const thud = this.ctx.createOscillator();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(108, now);
+    thud.frequency.exponentialRampToValueAtTime(34, now + 0.28);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.0001, now);
+    tg.gain.exponentialRampToValueAtTime(0.26 * power, now + 0.006);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
+    thud.connect(tg);
+    tg.connect(this.master);
+    thud.start(now);
+    thud.stop(now + 0.46);
+
+    // Longer body rumble trailing after the hit.
+    const rumbleDur = 0.38 + power * 0.32;
+    const rumbleLen = Math.max(1, Math.floor(this.ctx.sampleRate * rumbleDur));
+    const rumbleBuf = this.ctx.createBuffer(1, rumbleLen, this.ctx.sampleRate);
+    const rumbleData = rumbleBuf.getChannelData(0);
+    for (let i = 0; i < rumbleLen; i++) {
+      const t = i / rumbleLen;
+      rumbleData[i] = (Math.random() * 2 - 1) * (1 - t) * (1 - t);
+    }
+    const rumble = this.ctx.createBufferSource();
+    rumble.buffer = rumbleBuf;
+    const rf = this.ctx.createBiquadFilter();
+    rf.type = 'lowpass';
+    rf.frequency.setValueAtTime(520, now);
+    rf.frequency.exponentialRampToValueAtTime(140, now + rumbleDur);
+    rf.Q.value = 0.7;
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.0001, now);
+    rg.gain.exponentialRampToValueAtTime(0.13 * power, now + 0.02);
+    rg.gain.exponentialRampToValueAtTime(0.0001, now + rumbleDur);
+    rumble.connect(rf);
+    rf.connect(rg);
+    rg.connect(this.master);
+    rumble.start(now);
   }
 
   scream(intensity = 1) {
