@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Player } from './player.js';
 import { clamp, wrapPi, obbDistance } from './utils.js';
-import { groundHeightAt, CITY } from './city.js';
+import { groundHeightAt, CITY, isBlockedRoadNode, nearestOpenNode } from './city.js';
 
 /* ------------------------------------------------------------------ */
 /*  Random identities                                                 */
@@ -111,10 +111,7 @@ const nodeKey = (i, j) => `${i}:${j}`;
 const inGrid = (i, j) => i >= NODE_MIN && i <= NODE_MAX && j >= NODE_MIN && j <= NODE_MAX;
 
 function nearestNode(x, z) {
-  return {
-    i: clamp(Math.round(x / PITCH), NODE_MIN, NODE_MAX),
-    j: clamp(Math.round(z / PITCH), NODE_MIN, NODE_MAX),
-  };
+  return nearestOpenNode(Math.round(x / PITCH), Math.round(z / PITCH));
 }
 
 /** Breadth-first search across the road grid. Returns nodes excluding start. */
@@ -132,6 +129,7 @@ function roadPath(from, to) {
       const ni = cur.i + di;
       const nj = cur.j + dj;
       if (!inGrid(ni, nj)) continue;
+      if (isBlockedRoadNode(ni, nj)) continue;
       const k = nodeKey(ni, nj);
       if (prev.has(k)) continue;
       prev.set(k, cur);

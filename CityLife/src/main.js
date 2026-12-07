@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { buildAtmosphere, buildCity, groundHeightAt, CITY, isParkBlock, PARK } from './city.js';
+import { buildAtmosphere, buildCity, groundHeightAt, CITY, isParkBlock, isAirportBlock, PARK, AIRPORT } from './city.js';
 import { spawnParkedCars, spawnTrafficCars, nearestCar, Car } from './cars.js';
+import { Plane } from './planes.js';
 import { Pedestrians } from './pedestrians.js';
 import { Player } from './player.js';
 import { createNpcs } from './npcs.js';
@@ -43,8 +44,8 @@ const parkedRaw = spawnParkedCars(scene, makeRng(4411), city.blocks, SPAWN);
 // A couple of cars parked right outside the start point, so the first thing
 // you see is a car you can get into.
 const showcase = [
-  new Car(scene, { x: 30.2, z: 46.1, heading: Math.PI / 2, type: 'sedan', color: '#354f72', mode: 'parked' }),
-  new Car(scene, { x: 20.5, z: 46.1, heading: Math.PI / 2, type: 'hatch', color: '#c9a26a', mode: 'parked' }),
+  new Car(scene, { x: 30.2, z: 46.1, heading: Math.PI / 2, type: 'sport', color: '#d9482b', mode: 'parked' }),
+  new Car(scene, { x: 20.5, z: 46.1, heading: Math.PI / 2, type: 'sports', color: '#d9c26a', mode: 'parked' }),
 ];
 const parked = [];
 for (const car of parkedRaw) {
@@ -56,6 +57,8 @@ for (const car of parkedRaw) {
 }
 const traffic = spawnTrafficCars(scene, makeRng(8817), 600 - parked.length - showcase.length, [...parked, ...showcase], SPAWN);
 const cars = [...parked, ...showcase, ...traffic];
+const planes = city.airport.planeSpots.map((spot) => new Plane(scene, spot));
+const vehicles = [...cars, ...planes];
 
 const peds = new Pedestrians(scene, city, 672);
 const sound = new Sound();
@@ -63,9 +66,16 @@ const sound = new Sound();
 const world = {
   buildings: city.buildings,
   obstacles: city.obstacles,
-  cars,
+  props: city.props,
+  cars: vehicles,
+  planes,
   playerOnFoot: { x: player.x, z: player.z },
   playerCar: null,
+};
+world.breakProp = (obstacle, dirX, dirZ, speed) => {
+  if (!city.props.breakProp(obstacle, dirX, dirZ)) return false;
+  world.onImpact?.('prop', Math.min(26, speed * 0.7), obstacle);
+  return true;
 };
 
 const npcs = createNpcs(scene, player, world, 3);
@@ -106,6 +116,10 @@ world.onImpact = (kind, intensity, source) => {
   } else if (kind === 'ped') {
     sound.scream(intensity);
     shake = Math.min(0.18, shake + intensity * 0.003);
+  } else if (kind === 'prop') {
+    if (!near) return;
+    sound.propBreak(intensity);
+    shake = Math.min(0.16, shake + intensity * 0.0025);
   } else {
     shake = Math.min(0.2, shake + intensity * 0.002);
   }
@@ -177,7 +191,9 @@ mapBase.height = MAP_BASE_PX;
   for (const b of city.blocks) {
     const [x, y] = worldToMap(b.cx + CITY.blockHalf, b.cz + CITY.blockHalf);
     const w = CITY.blockSize * MAP_BASE_SCALE;
-    ctx.fillStyle = isParkBlock(b.bi, b.bj) ? '#3d6b41' : '#39434a';
+    ctx.fillStyle = isParkBlock(b.bi, b.bj)
+      ? '#3d6b41'
+      : isAirportBlock(b.bi, b.bj) ? '#4b535a' : '#39434a';
     ctx.beginPath();
     ctx.roundRect(x, y, w, w, 3.5);
     ctx.fill();
@@ -188,6 +204,32 @@ mapBase.height = MAP_BASE_PX;
   ctx.fillStyle = '#2f6270';
   ctx.beginPath();
   ctx.arc(pondX, pondY, 10.9 * MAP_BASE_SCALE, 0, Math.PI * 2);
+  ctx.fill();
+
+  // runway and apron so the airfield is easy to find
+  const rect = (minX, minZ, maxX, maxZ, color) => {
+    const [ax, ay] = worldToMap(minX, minZ);
+    const [bx, by] = worldToMap(maxX, maxZ);
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+  };
+  const rw = AIRPORT.runway;
+  rect(rw.minX, rw.minZ, rw.maxX, rw.maxZ, '#23292d');
+  ctx.strokeStyle = 'rgba(240,238,225,0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([4, 5]);
+  ctx.beginPath();
+  const [cx1, cz1] = worldToMap(AIRPORT.runwayX, rw.minZ + 4);
+  const [cx2, cz2] = worldToMap(AIRPORT.runwayX, rw.maxZ - 4);
+  ctx.moveTo(cx1, cz1);
+  ctx.lineTo(cx2, cz2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  rect(AIRPORT.cx + 3, AIRPORT.cz - 48, AIRPORT.cx + 57, AIRPORT.cz + 48, '#3d454a');
+  ctx.fillStyle = '#c9cdc9';
+  ctx.beginPath();
+  const [twX, twY] = worldToMap(AIRPORT.cx + 58, AIRPORT.cz + 62);
+  ctx.arc(twX, twY, 2.6, 0, Math.PI * 2);
   ctx.fill();
 
   // city limit
@@ -234,6 +276,16 @@ function drawMinimap() {
     mapCtx.fill();
   }
 
+  for (const plane of planes) {
+    if (plane === currentCar) continue;
+    const [x, y] = toMap(plane.x, plane.z);
+    if (!visible(x, y)) continue;
+    mapCtx.fillStyle = 'rgba(238,238,230,0.8)';
+    mapCtx.beginPath();
+    mapCtx.arc(x, y, 2.6, 0, Math.PI * 2);
+    mapCtx.fill();
+  }
+
   for (const npc of npcs) {
     const [x, y] = toMap(npc.x, npc.z);
     if (!visible(x, y)) continue;
@@ -277,10 +329,14 @@ function toast(message, ms = 2100) {
 
 function updateHints() {
   if (mode === 'driving') {
-    hintEl.innerHTML = '<b>WASD</b> drive <span class="sep">·</span> <b>SPACE</b> turbo <span class="sep">·</span> <b>Q</b> handbrake <span class="sep">·</span> <b>H</b> horn <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
+    if (currentCar && currentCar.kind === 'plane') {
+      hintEl.innerHTML = '<b>W/S</b> throttle <span class="sep">·</span> <b>A/D</b> steer <span class="sep">·</span> <b>SPACE</b> climb <span class="sep">·</span> <b>SHIFT</b> descend <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
+    } else {
+      hintEl.innerHTML = '<b>WASD</b> drive <span class="sep">·</span> <b>SPACE</b> turbo <span class="sep">·</span> <b>Q</b> handbrake <span class="sep">·</span> <b>H</b> horn <span class="sep">·</span> <b>E</b> get out <span class="sep">·</span> <b>R</b> reset';
+    }
     speedoEl.classList.remove('hidden');
   } else {
-    hintEl.innerHTML = '<b>WASD</b> walk <span class="sep">·</span> <b>SHIFT</b> run <span class="sep">·</span> <b>SPACE</b> jump <span class="sep">·</span> drag to look <span class="sep">·</span> <b>E</b> drive <span class="sep">·</span> <b>R</b> respawn';
+    hintEl.innerHTML = '<b>WASD</b> walk <span class="sep">·</span> <b>SHIFT</b> run <span class="sep">·</span> <b>SPACE</b> jump <span class="sep">·</span> drag to look <span class="sep">·</span> <b>E</b> drive/fly <span class="sep">·</span> <b>R</b> respawn';
     speedoEl.classList.add('hidden');
   }
 }
@@ -304,7 +360,7 @@ function startGame() {
 /* ------------------------------------------------------------------ */
 
 function findNearbyCar() {
-  return nearestCar(cars, player.x, player.z, 2.55);
+  return nearestCar(vehicles, player.x, player.z, 2.55);
 }
 
 function enterCar(car) {
@@ -330,17 +386,21 @@ function enterCar(car) {
   player.setVisible(false);
   mode = 'driving';
   driveYaw = 0;
-  drivePitch = 0.16;
-  driveDist = 7.8;
+  drivePitch = car.kind === 'plane' ? 0.24 : 0.16;
+  driveDist = car.kind === 'plane' ? 15 : 7.8;
   sound.setDriving(true);
   updateHints();
-  toast('YOU HAVE THE WHEEL');
+  toast(car.kind === 'plane' ? 'CLEARED FOR TAKEOFF — HOLD W, THEN SPACE' : 'YOU HAVE THE WHEEL');
 }
 
 function exitCar() {
   if (!currentCar || mode !== 'driving') return;
   const car = currentCar;
-  car.mode = 'parked';
+  if (car.kind === 'plane' && !car.grounded) {
+    toast('LAND THE PLANE FIRST');
+    return;
+  }
+  car.mode = car.kind === 'plane' ? 'plane' : 'parked';
   world.playerCar = car;
   car.speed = 0;
   car.vx = 0;
@@ -371,6 +431,7 @@ function exitCar() {
   camDist = 5.8;
 
   currentCar = null;
+  sound.stopHorn();
   sound.setDriving(false);
   updateHints();
   toast('BACK ON FOOT');
@@ -389,8 +450,13 @@ function toggleVehicle() {
 function resetAction() {
   if (!started) return;
   if (mode === 'driving' && currentCar) {
-    currentCar.resetToRoad();
-    toast('CAR RESET');
+    if (currentCar.kind === 'plane') {
+      currentCar.resetToRunway();
+      toast('PLANE RESET TO RUNWAY');
+    } else {
+      currentCar.resetToRoad();
+      toast('CAR RESET');
+    }
   } else {
     player.teleport(SPAWN.x, SPAWN.z, 0);
     camYaw = Math.PI;
@@ -417,14 +483,18 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.repeat) return;
   if (e.code === 'KeyE') toggleVehicle();
-  else if (e.code === 'KeyH' && mode === 'driving') sound.horn();
+  else if (e.code === 'KeyH' && mode === 'driving') sound.startHorn();
   else if (e.code === 'Space' && mode === 'onFoot') player.jump();
   else if (e.code === 'KeyR') resetAction();
   else if (e.code === 'KeyM') toast(sound.toggleMute() ? 'SOUND OFF' : 'SOUND ON');
 });
-window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+window.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+  if (e.code === 'KeyH') sound.stopHorn();
+});
 window.addEventListener('blur', () => {
   for (const k in keys) keys[k] = false;
+  sound.stopHorn();
   dragging = false;
   canvas.classList.remove('dragging');
 });
@@ -523,21 +593,22 @@ function updateCamera(dt) {
 
   if (mode === 'driving' && currentCar) {
     const car = currentCar;
+    const isPlane = car.kind === 'plane';
     if (!dragging && time - lastDragAt > 1.2) {
       driveYaw = dampAngle(driveYaw, 0, 1.8, dt);
-      drivePitch = damp(drivePitch, 0.16, 1.2, dt);
+      drivePitch = damp(drivePitch, isPlane ? 0.2 : 0.16, 1.2, dt);
     }
     const angle = car.heading + Math.PI + driveYaw;
     const cp = Math.cos(drivePitch);
-    const dist = driveDist + clamp(Math.abs(car.speed) * 0.05, 0, 1.1);
+    const dist = (isPlane ? driveDist + 3 : driveDist) + clamp(Math.abs(car.speed) * (isPlane ? 0.08 : 0.05), 0, isPlane ? 5 : 1.1);
     camTarget.set(
       car.x + Math.sin(car.heading) * clamp(car.speed * 0.035, -0.6, 0.9),
-      groundHeightAt(car.x, car.z) + 1.35 + car.hopY,
+      isPlane ? car.y + 1.25 : groundHeightAt(car.x, car.z) + 1.35 + car.hopY,
       car.z + Math.cos(car.heading) * clamp(car.speed * 0.035, -0.6, 0.9)
     );
     desiredPos.set(
       camTarget.x + Math.sin(angle) * cp * dist,
-      camTarget.y + Math.sin(drivePitch) * dist + 0.55,
+      camTarget.y + Math.sin(drivePitch) * dist + (isPlane ? 1.2 : 0.55),
       camTarget.z + Math.cos(angle) * cp * dist
     );
     const resolved = resolveCamera(camTarget, desiredPos);
@@ -545,7 +616,7 @@ function updateCamera(dt) {
     camera.position.copy(camPos);
     applyShake();
     camera.lookAt(camTarget.x, camTarget.y + 0.25, camTarget.z);
-    fovTarget = 62 + clamp(Math.abs(car.speed) / 55, 0, 1) * 16;
+    fovTarget = 62 + clamp(Math.abs(car.speed) / (isPlane ? 78 : 55), 0, 1) * (isPlane ? 15 : 16);
   } else {
     const target = player.cameraTarget;
     const cp = Math.cos(camPitch);
@@ -618,9 +689,18 @@ function update(dt) {
   } else if (mode === 'driving' && currentCar) {
     const throttle = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const steer = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-    const handbrake = !!keys.KeyQ;
-    const turbo = !!keys.Space;
-    currentCar.updatePlayer(dt, { throttle, steer, handbrake, turbo }, world);
+    if (currentCar.kind === 'plane') {
+      currentCar.updatePlayer(dt, {
+        throttle,
+        steer,
+        climb: !!keys.Space,
+        dive: !!(keys.ShiftLeft || keys.ShiftRight),
+      }, world);
+    } else {
+      const handbrake = !!keys.KeyQ;
+      const turbo = !!keys.Space;
+      currentCar.updatePlayer(dt, { throttle, steer, handbrake, turbo }, world);
+    }
   }
 
   for (const npc of npcs) npc.update(dt, world);
@@ -630,9 +710,13 @@ function update(dt) {
     car.tickImpact(dt, world);
     if (car.mode === 'traffic' && car.knockTimer <= 0) car.updateTraffic(dt, world);
   }
+  for (const plane of planes) {
+    if (plane.mode !== 'driving') plane.tickImpact(dt, world);
+  }
 
   peds.hitTest(currentCar);
   peds.update(dt);
+  city.props.update(dt);
 
   // shadow camera follows the action
   const focus = currentCar || player;
@@ -655,19 +739,29 @@ function update(dt) {
 function updateHud() {
   if (mode === 'driving' && currentCar) {
     promptEl.classList.remove('hidden');
-    promptLabel.textContent = 'GET OUT';
+    const isPlane = currentCar.kind === 'plane';
+    promptLabel.textContent = isPlane
+      ? (currentCar.grounded ? 'GET OUT' : 'LAND TO EXIT')
+      : 'GET OUT';
     const kmh = Math.round(Math.abs(currentCar.speed) * 3.6);
     speedVal.textContent = String(kmh);
-    speedFill.style.width = `${clamp(kmh / 180, 0, 1) * 100}%`;
-    gearEl.textContent = currentCar.speed < -0.3 ? 'R' : 'D';
-    stateEl.textContent = keys.KeyQ
-      ? 'HANDBRAKE'
-      : (keys.Space && kmh > 2 ? 'TURBO' : (kmh < 1 ? 'IDLING' : 'DRIVING'));
+    speedFill.style.width = `${clamp(kmh / (isPlane ? 280 : 180), 0, 1) * 100}%`;
+    if (isPlane) {
+      gearEl.textContent = currentCar.grounded ? 'G' : 'F';
+      stateEl.textContent = currentCar.grounded
+        ? (Math.abs(currentCar.speed) > 1 ? 'TAXI' : 'READY')
+        : (currentCar.vy > 2 ? 'CLIMBING' : currentCar.vy < -2 ? 'DESCENDING' : 'FLYING');
+    } else {
+      gearEl.textContent = currentCar.speed < -0.3 ? 'R' : 'D';
+      stateEl.textContent = keys.KeyQ
+        ? 'HANDBRAKE'
+        : (keys.Space && kmh > 2 ? 'TURBO' : (kmh < 1 ? 'IDLING' : 'DRIVING'));
+    }
   } else {
     const nearby = findNearbyCar();
     if (nearby) {
       promptEl.classList.remove('hidden');
-      promptLabel.textContent = 'DRIVE';
+      promptLabel.textContent = nearby.kind === 'plane' ? 'FLY' : 'DRIVE';
     } else {
       promptEl.classList.add('hidden');
     }
@@ -697,6 +791,9 @@ function frame() {
       car.tickImpact(dt, world);
       if (car.mode === 'traffic' && car.knockTimer <= 0) car.updateTraffic(dt, world);
     }
+    for (const plane of planes) {
+      if (plane.mode !== 'driving') plane.tickImpact(dt, world);
+    }
     peds.update(dt);
     updateIdleCamera(dt);
     drawMinimap();
@@ -722,6 +819,10 @@ frame();
 window.__game = {
   get mode() { return mode; },
   get currentCar() { return currentCar; },
+  camera,
+  renderer,
+  scene,
+  sound,
   player,
   cars,
   city,

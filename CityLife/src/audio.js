@@ -61,15 +61,14 @@ export class Sound {
     this.engine.filter.frequency.setTargetAtTime(260 + abs * 38 + (throttle > 0 ? 160 : 0), now, 0.1);
   }
 
-  horn() {
-    if (!this.ctx) return;
+  startHorn() {
+    if (!this.ctx || this.hornNodes) return;
     const now = this.ctx.currentTime;
     const out = this.ctx.createGain();
     out.gain.setValueAtTime(0.0001, now);
-    out.gain.exponentialRampToValueAtTime(0.09, now + 0.02);
-    out.gain.setValueAtTime(0.09, now + 0.24);
-    out.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+    out.gain.exponentialRampToValueAtTime(0.085, now + 0.025);
     out.connect(this.master);
+
     const a = this.ctx.createOscillator();
     a.type = 'square';
     a.frequency.value = 370;
@@ -80,8 +79,66 @@ export class Sound {
     b.connect(out);
     a.start(now);
     b.start(now);
-    a.stop(now + 0.45);
-    b.stop(now + 0.45);
+    this.hornNodes = { out, a, b };
+  }
+
+  stopHorn() {
+    if (!this.ctx || !this.hornNodes) return;
+    const now = this.ctx.currentTime;
+    const { out, a, b } = this.hornNodes;
+    out.gain.cancelScheduledValues(now);
+    out.gain.setValueAtTime(Math.max(0.0001, out.gain.value), now);
+    out.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+    a.stop(now + 0.12);
+    b.stop(now + 0.12);
+    this.hornNodes = null;
+  }
+
+  /** Short tap of the horn (used by scripts/tests). */
+  horn() {
+    this.startHorn();
+  }
+
+  propBreak(intensity = 1) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const power = Math.min(1, 0.35 + intensity / 30);
+    const dur = 0.2 + power * 0.12;
+
+    const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      data[i] = (Math.random() * 2 - 1) * (1 - t) * (1 - t);
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const band = this.ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(1600, now);
+    band.frequency.exponentialRampToValueAtTime(520, now + dur);
+    band.Q.value = 0.9;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.12 * power, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(band);
+    band.connect(g);
+    g.connect(this.master);
+    src.start(now);
+
+    const thump = this.ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(110, now);
+    thump.frequency.exponentialRampToValueAtTime(48, now + 0.18);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.06 * power, now);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+    thump.connect(tg);
+    tg.connect(this.master);
+    thump.start(now);
+    thump.stop(now + 0.22);
   }
 
   crash(intensity = 1) {

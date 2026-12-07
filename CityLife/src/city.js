@@ -48,6 +48,77 @@ export function inPark(x, z) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Airport                                                           */
+/* ------------------------------------------------------------------ */
+
+export const AIRPORT = {
+  iMin: 9,
+  iMax: 11,
+  jMin: 9,
+  jMax: 11,
+  height: 0.0,
+};
+AIRPORT.minX = blockCenter(AIRPORT.iMin) - CITY.blockHalf;
+AIRPORT.maxX = blockCenter(AIRPORT.iMax) + CITY.blockHalf;
+AIRPORT.minZ = blockCenter(AIRPORT.jMin) - CITY.blockHalf;
+AIRPORT.maxZ = blockCenter(AIRPORT.jMax) + CITY.blockHalf;
+AIRPORT.cx = (AIRPORT.minX + AIRPORT.maxX) / 2;
+AIRPORT.cz = (AIRPORT.minZ + AIRPORT.maxZ) / 2;
+AIRPORT.runwayX = AIRPORT.cx - 22;
+AIRPORT.runway = {
+  minX: AIRPORT.runwayX - 14,
+  maxX: AIRPORT.runwayX + 14,
+  minZ: AIRPORT.cz - 64,
+  maxZ: AIRPORT.cz + 64,
+};
+AIRPORT.planeSpots = [
+  { x: AIRPORT.runwayX, z: AIRPORT.runway.minZ + 12, heading: 0, color: '#e9e4d6' },
+  { x: AIRPORT.cx + 26, z: AIRPORT.cz - 22, heading: Math.PI, color: '#d9e4ea' },
+  { x: AIRPORT.cx + 26, z: AIRPORT.cz + 4, heading: Math.PI, color: '#e6d3b0' },
+  { x: AIRPORT.cx + 26, z: AIRPORT.cz + 30, heading: Math.PI, color: '#dfe8dc' },
+];
+
+export function isAirportBlock(i, j) {
+  return i >= AIRPORT.iMin && i <= AIRPORT.iMax && j >= AIRPORT.jMin && j <= AIRPORT.jMax;
+}
+
+export function inAirport(x, z) {
+  return x >= AIRPORT.minX && x <= AIRPORT.maxX && z >= AIRPORT.minZ && z <= AIRPORT.maxZ;
+}
+
+/** True when a point sits in the middle of a district where city roads
+ *  have been replaced by parkland or tarmac. */
+export function inDistrictCore(x, z) {
+  return (
+    (x > PARK.minX + 1 && x < PARK.maxX - 1 && z > PARK.minZ + 1 && z < PARK.maxZ - 1) ||
+    (x > AIRPORT.minX + 1 && x < AIRPORT.maxX - 1 && z > AIRPORT.minZ + 1 && z < AIRPORT.maxZ - 1)
+  );
+}
+
+/** Road-grid nodes that must not be used because they sit inside a district. */
+export function isBlockedRoadNode(i, j) {
+  return inDistrictCore(i * CITY.pitch, j * CITY.pitch);
+}
+
+/** Closest usable road node to a (possibly blocked) grid position. */
+export function nearestOpenNode(i, j) {
+  i = clamp(i, CITY.nodeMin, CITY.nodeMax);
+  j = clamp(j, CITY.nodeMin, CITY.nodeMax);
+  if (!isBlockedRoadNode(i, j)) return { i, j };
+  for (let r = 1; r <= 4; r++) {
+    for (let di = -r; di <= r; di++) {
+      for (let dj = -r; dj <= r; dj++) {
+        if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+        const ni = clamp(i + di, CITY.nodeMin, CITY.nodeMax);
+        const nj = clamp(j + dj, CITY.nodeMin, CITY.nodeMax);
+        if (!isBlockedRoadNode(ni, nj)) return { i: ni, j: nj };
+      }
+    }
+  }
+  return { i, j };
+}
+
+/* ------------------------------------------------------------------ */
 /*  Terrain                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -63,6 +134,10 @@ for (let j = 0; j < CITY.grid; j++) {
   for (let i = 0; i < CITY.grid; i++) {
     if (isParkBlock(i, j)) {
       BLOCK_HEIGHTS[i * CITY.grid + j] = PARK.height;
+      continue;
+    }
+    if (isAirportBlock(i, j)) {
+      BLOCK_HEIGHTS[i * CITY.grid + j] = AIRPORT.height;
       continue;
     }
     const cx = blockCenter(i);
@@ -88,6 +163,11 @@ export function blockElevation(i, j) {
 
 /** Height of the ground surface, including raised sidewalks. */
 export function groundHeightAt(x, z) {
+  // Parks and the airport are single continuous surfaces, so their former
+  // internal streets must not dip below the lawn/tarmac.
+  if (inPark(x, z)) return PARK.height + CITY.sidewalkY;
+  if (inAirport(x, z)) return AIRPORT.height + CITY.sidewalkY;
+
   const rawI = Math.round((x - CITY.blockOffset) / CITY.pitch);
   const rawJ = Math.round((z - CITY.blockOffset) / CITY.pitch);
   const half = CITY.grid / 2;
@@ -104,6 +184,10 @@ export function groundHeightAt(x, z) {
 
 /** Height of the underlying terrain mesh (flat across each city block). */
 export function terrainHeightAt(x, z) {
+  // Keep the terrain under parkland and the airfield perfectly flat.
+  if (inPark(x, z)) return PARK.height;
+  if (inAirport(x, z)) return AIRPORT.height;
+
   const rawI = Math.round((x - CITY.blockOffset) / CITY.pitch);
   const rawJ = Math.round((z - CITY.blockOffset) / CITY.pitch);
   const half = CITY.grid / 2;
@@ -450,7 +534,9 @@ export function buildAtmosphere(scene, renderer) {
   skyTex.mapping = THREE.EquirectangularReflectionMapping;
   scene.environment = skyTex;
 
-  scene.fog = new THREE.Fog(0xcbd5d6, 150, 1000);
+  // Depth-based fog, pushed well back so it never reads as a clipping plane
+  // on low roads.
+  scene.fog = new THREE.Fog(0xcbd5d6, 220, 1650);
 
   const hemi = new THREE.HemisphereLight(0xbcd8ff, 0x8e7a60, 1.25);
   scene.add(hemi);
@@ -584,8 +670,11 @@ export function buildCity(scene, renderer, aniso) {
   ground.receiveShadow = true;
   scene.add(ground);
 
+  // The outer ground is a ring, not a full plane: a full plane sitting near
+  // y=0 was hiding every road and hill that dipped below it. Leaving a hole
+  // under the city keeps low terrain visible.
   const outer = new THREE.Mesh(
-    new THREE.PlaneGeometry(2000, 2000),
+    new THREE.RingGeometry(338, 1200, 72, 1),
     new THREE.MeshStandardMaterial({ color: 0x6f7761, roughness: 1 })
   );
   outer.rotation.x = -Math.PI / 2;
@@ -686,13 +775,30 @@ export function buildCity(scene, renderer, aniso) {
   }
 
   function addTree(x, z, groundY = CITY.sidewalkY, scale = 1) {
-    treeSpots.push({ x, z, y: groundY, scale });
-    obstacles.push({ x, z, r: 0.34 * scale, kind: 'tree' });
+    const spot = {
+      type: 'tree',
+      x, z, y: groundY, scale,
+      rotY: rng.range(0, Math.PI * 2),
+      dead: false, falling: false, fallT: 0, fallX: 0, fallZ: 0,
+      instIndex: -1,
+    };
+    const obstacle = { x, z, r: 0.45 * scale, kind: 'tree', prop: spot, breakable: true, dead: false };
+    spot.obstacle = obstacle;
+    treeSpots.push(spot);
+    obstacles.push(obstacle);
   }
 
   function addLamp(x, z, rot, baseY = 0) {
-    lampSpots.push({ x, z, rot, y: baseY + CITY.sidewalkY });
-    obstacles.push({ x, z, r: 0.2, kind: 'lamp' });
+    const spot = {
+      type: 'lamp',
+      x, z, rot, y: baseY + CITY.sidewalkY,
+      dead: false, falling: false, fallT: 0, fallX: 0, fallZ: 0,
+      instIndex: -1,
+    };
+    const obstacle = { x, z, r: 0.32, kind: 'lamp', prop: spot, breakable: true, dead: false };
+    spot.obstacle = obstacle;
+    lampSpots.push(spot);
+    obstacles.push(obstacle);
   }
 
   function addBench(x, z, rot, groundY) {
@@ -724,32 +830,33 @@ export function buildCity(scene, renderer, aniso) {
         const parkY = baseY + CITY.sidewalkY;
         const isCenter = bi === 4 && bj === 6;
 
-        // full-block lawn
+        // One lawn carpet per block. The internal streets are covered with
+        // grass after the loop, so the whole district reads as one open park.
         const lawn = new THREE.BoxGeometry(CITY.blockSize, 0.34, CITY.blockSize);
         paint(lawn, rng.pick([0x628a4f, 0x6b9455, 0x57804a, 0x6f9a58]));
         lawn.translate(cx, parkY - 0.17, cz);
         lawnGeos.push(lawn);
 
-        // low stone edging
-        for (const [dx, dz, w, d] of [
-          [0, 18.8, 38, 0.38], [0, -18.8, 38, 0.38],
-          [18.8, 0, 0.38, 38], [-18.8, 0, 0.38, 38],
-        ]) {
-          const g = new THREE.BoxGeometry(w, 0.24, d);
-          paint(g, 0xd7d0bd);
-          g.translate(cx + dx, parkY + 0.04, cz + dz);
-          curbGeos.push(g);
-        }
+        // a few low shrubs, kept near the block edges so the middle stays open
+        if (!isCenter && rng.chance(0.6)) {
+          for (let s = 0; s < rng.int(1, 3); s++) {
+            const ang = rng.range(0, Math.PI * 2);
+            const rad = rng.range(13, 17);
+            const fx = cx + Math.sin(ang) * rad;
+            const fz = cz + Math.cos(ang) * rad;
+            const shrub = new THREE.SphereGeometry(rng.range(0.7, 1.1), 7, 5);
+            shrub.scale(1.2, 0.85, 1.2);
+            paint(shrub, rng.pick([0x4f7a43, 0x5c8a4b, 0x466d3d]));
+            shrub.translate(fx, parkY + 0.5, fz);
+            detailGeos.push(shrub);
 
-        // paved loop for the sidewalk crowd
-        for (const [dx, dz, w, d] of [
-          [0, 17.1, 34.6, 2.5], [0, -17.1, 34.6, 2.5],
-          [17.1, 0, 2.5, 34.6], [-17.1, 0, 2.5, 34.6],
-        ]) {
-          const g = new THREE.BoxGeometry(w, 0.05, d);
-          paint(g, 0xcec4a9);
-          g.translate(cx + dx, parkY + 0.02, cz + dz);
-          lawnGeos.push(g);
+            if (rng.chance(0.45)) {
+              const bloom = new THREE.SphereGeometry(rng.range(0.16, 0.3), 6, 4);
+              paint(bloom, rng.pick([0xf25f7a, 0xf2c64a, 0xd96fd0, 0xf08a3c]));
+              bloom.translate(fx + rng.range(-0.5, 0.5), parkY + 1.2, fz + rng.range(-0.5, 0.5));
+              detailGeos.push(bloom);
+            }
+          }
         }
 
         if (isCenter) {
@@ -810,24 +917,8 @@ export function buildCity(scene, renderer, aniso) {
             );
           }
         } else {
-          for (let f = 0; f < 5; f++) {
-            const fx = cx + rng.range(-13.5, 13.5);
-            const fz = cz + rng.range(-13.5, 13.5);
-            const shrub = new THREE.SphereGeometry(rng.range(0.7, 1.15), 7, 5);
-            shrub.scale(1.2, 0.85, 1.2);
-            paint(shrub, rng.pick([0x4f7a43, 0x5c8a4b, 0x466d3d]));
-            shrub.translate(fx, parkY + 0.5, fz);
-            detailGeos.push(shrub);
-
-            if (rng.chance(0.45)) {
-              const bloom = new THREE.SphereGeometry(rng.range(0.16, 0.3), 6, 4);
-              paint(bloom, rng.pick([0xf25f7a, 0xf2c64a, 0xd96fd0, 0xf08a3c]));
-              bloom.translate(fx + rng.range(-0.5, 0.5), parkY + 1.2, fz + rng.range(-0.5, 0.5));
-              detailGeos.push(bloom);
-            }
-          }
-
-          for (let b = 0; b < 3; b++) {
+          // a couple of benches facing the open meadow
+          for (let b = 0; b < 2; b++) {
             const ang = rng.range(0, Math.PI * 2);
             addBench(
               cx + Math.sin(ang) * 15.4,
@@ -838,20 +929,26 @@ export function buildCity(scene, renderer, aniso) {
           }
         }
 
-        // scattered trees, clear of the fountain
-        const treeCount = isCenter ? 6 : 9;
+        // a loose ring of trees towards the edges, leaving the middle open
+        const treeCount = isCenter ? 4 : 4;
         for (let n = 0; n < treeCount; n++) {
           let tx = 0, tz = 0, tries = 0;
           do {
-            tx = cx + rng.range(-14.2, 14.2);
-            tz = cz + rng.range(-14.2, 14.2);
+            const ang = rng.range(0, Math.PI * 2);
+            const rad = rng.range(11.5, 16.5);
+            tx = cx + Math.sin(ang) * rad;
+            tz = cz + Math.cos(ang) * rad;
             tries++;
-          } while (isCenter && Math.hypot(tx - cx, tz - cz) < 16.4 && tries < 30);
-          addTree(tx, tz, parkY, rng.range(0.95, 1.45));
+          } while (isCenter && Math.hypot(tx - cx, tz - cz) < 16.0 && tries < 30);
+          addTree(tx, tz, parkY, rng.range(0.95, 1.4));
         }
 
         addLamp(cx + 16.3, cz + 16.3, Math.PI * 0.25, baseY);
         addLamp(cx - 16.3, cz - 16.3, Math.PI * 1.25, baseY);
+        continue;
+      }
+
+      if (isAirportBlock(bi, bj)) {
         continue;
       }
 
@@ -983,6 +1080,197 @@ export function buildCity(scene, renderer, aniso) {
     }
   }
 
+  /* -------- open park surface -------- */
+  {
+    const parkY = PARK.height + CITY.sidewalkY;
+    const w = PARK.maxX - PARK.minX;
+    const d = PARK.maxZ - PARK.minZ;
+
+    // One continuous grass carpet over the whole district, hiding the old
+    // internal streets so the park has no roads through it. It is deep
+    // enough to cover the kerb step at the park boundary.
+    const carpet = new THREE.BoxGeometry(w, 0.4, d);
+    paint(carpet, 0x5f8a4c);
+    carpet.translate(PARK.cx, parkY + 0.018 - 0.2, PARK.cz);
+    lawnGeos.push(carpet);
+
+    // subtle lighter meadow patches for a less uniform lawn
+    const patches = [
+      [-40, 34, 26, 0x6b9556],
+      [26, -30, 21, 0x57804a],
+      [-22, -38, 17, 0x6f9a58],
+    ];
+    for (const [dx, dz, r, color] of patches) {
+      const patch = new THREE.CircleGeometry(r, 24);
+      patch.rotateX(-Math.PI / 2);
+      paint(patch, color);
+      patch.translate(PARK.cx + dx, parkY + 0.019, PARK.cz + dz);
+      lawnGeos.push(patch);
+    }
+
+    // stone edging only around the outside of the park
+    for (const [dx, dz, ew, ed] of [
+      [0, d / 2 - 0.2, w, 0.45], [0, -d / 2 + 0.2, w, 0.45],
+      [w / 2 - 0.2, 0, 0.45, d], [-w / 2 + 0.2, 0, 0.45, d],
+    ]) {
+      const edge = new THREE.BoxGeometry(ew, 0.24, ed);
+      paint(edge, 0xd7d0bd);
+      edge.translate(PARK.cx + dx, parkY + 0.05, PARK.cz + dz);
+      curbGeos.push(edge);
+    }
+  }
+
+  /* -------- airport -------- */
+  {
+    const airY = AIRPORT.height + CITY.sidewalkY;
+    const w = AIRPORT.maxX - AIRPORT.minX;
+    const d = AIRPORT.maxZ - AIRPORT.minZ;
+
+    // grass base under the tarmac
+    const base = new THREE.BoxGeometry(w, 0.3, d);
+    paint(base, 0x607a4b);
+    base.translate(AIRPORT.cx, airY - 0.15, AIRPORT.cz);
+    lawnGeos.push(base);
+
+    // runway
+    const rw = AIRPORT.runway;
+    const runway = new THREE.BoxGeometry(rw.maxX - rw.minX, 0.05, rw.maxZ - rw.minZ);
+    paint(runway, 0x2d3236);
+    runway.translate((rw.minX + rw.maxX) / 2, airY + 0.01, (rw.minZ + rw.maxZ) / 2);
+    detailGeos.push(runway);
+
+    // taxiway connecting runway to apron
+    const taxi = new THREE.BoxGeometry(20, 0.05, 14);
+    paint(taxi, 0x3a4045);
+    taxi.translate((rw.maxX + AIRPORT.cx + 15) / 2, airY + 0.005, AIRPORT.cz);
+    detailGeos.push(taxi);
+
+    // apron
+    const apron = new THREE.BoxGeometry(54, 0.05, 96);
+    paint(apron, 0x3d4348);
+    apron.translate(AIRPORT.cx + 30, airY + 0.005, AIRPORT.cz);
+    detailGeos.push(apron);
+
+    // runway centreline + threshold bars
+    for (let z = rw.minZ + 8; z <= rw.maxZ - 8; z += 10) {
+      const dash = new THREE.BoxGeometry(0.5, 0.02, 4.4);
+      paint(dash, 0xf1eee3);
+      dash.translate(AIRPORT.runwayX, airY + 0.035, z);
+      markingGeos.push(dash);
+    }
+    for (const z of [rw.minZ + 3.4, rw.minZ + 5.4, rw.maxZ - 3.4, rw.maxZ - 5.4]) {
+      const bar = new THREE.BoxGeometry(rw.maxX - rw.minX - 5, 0.02, 0.8);
+      paint(bar, 0xf1eee3);
+      bar.translate(AIRPORT.runwayX, airY + 0.035, z);
+      markingGeos.push(bar);
+    }
+    // taxi/apron guide line
+    for (let x = rw.maxX + 2; x < AIRPORT.maxX - 10; x += 7) {
+      const dash = new THREE.BoxGeometry(3.8, 0.02, 0.35);
+      paint(dash, 0xe8c35c);
+      dash.translate(x, airY + 0.035, AIRPORT.cz + 20);
+      markingGeos.push(dash);
+    }
+
+    // hangar
+    const hangarX = AIRPORT.cx + 56;
+    const hangarZ = AIRPORT.cz - 34;
+    const hangarW = 32, hangarD = 26, hangarH = 11;
+    const hangar = new THREE.BoxGeometry(hangarW, hangarH, hangarD);
+    paint(hangar, 0xc6cbc6);
+    hangar.translate(hangarX, airY + hangarH / 2, hangarZ);
+    detailGeos.push(hangar);
+    buildings.push({
+      minX: hangarX - hangarW / 2 - 0.2, maxX: hangarX + hangarW / 2 + 0.2,
+      minZ: hangarZ - hangarD / 2 - 0.2, maxZ: hangarZ + hangarD / 2 + 0.2,
+      height: airY + hangarH, cx: hangarX, cz: hangarZ, baseY: AIRPORT.height,
+    });
+    const hangarRoof = new THREE.BoxGeometry(hangarW + 1.2, 0.8, hangarD + 1.2);
+    paint(hangarRoof, 0x8b9398);
+    hangarRoof.translate(hangarX, airY + hangarH + 0.4, hangarZ);
+    detailGeos.push(hangarRoof);
+    // big roller door facing the apron
+    const hangarDoor = new THREE.BoxGeometry(0.35, 8.4, 18);
+    paint(hangarDoor, 0x2f3a42);
+    hangarDoor.translate(hangarX - hangarW / 2 - 0.15, airY + 4.2, hangarZ);
+    detailGeos.push(hangarDoor);
+    const doorStripe = new THREE.BoxGeometry(0.4, 0.9, 18);
+    paint(doorStripe, 0xd9482b);
+    doorStripe.translate(hangarX - hangarW / 2 - 0.2, airY + 8.3, hangarZ);
+    detailGeos.push(doorStripe);
+    for (let s = -3; s <= 3; s++) {
+      const rib = new THREE.BoxGeometry(0.18, hangarH - 1.2, 0.5);
+      paint(rib, 0xb6bcb7);
+      rib.translate(hangarX + s * 4.4, airY + (hangarH - 1.2) / 2 + 0.6, hangarZ - hangarD / 2 - 0.1);
+      detailGeos.push(rib);
+    }
+
+    // passenger terminal
+    const termX = AIRPORT.cx + 58;
+    const termZ = AIRPORT.cz + 28;
+    const termW = 30, termD = 20, termH = 7.5;
+    const terminal = new THREE.BoxGeometry(termW, termH, termD);
+    paint(terminal, 0xe3ded2);
+    terminal.translate(termX, airY + termH / 2, termZ);
+    detailGeos.push(terminal);
+    buildings.push({
+      minX: termX - termW / 2 - 0.2, maxX: termX + termW / 2 + 0.2,
+      minZ: termZ - termD / 2 - 0.2, maxZ: termZ + termD / 2 + 0.2,
+      height: airY + termH, cx: termX, cz: termZ, baseY: AIRPORT.height,
+    });
+    const termRoof = new THREE.BoxGeometry(termW + 2.4, 0.4, termD + 2.4);
+    paint(termRoof, 0x9aa3a4);
+    termRoof.translate(termX, airY + termH + 0.2, termZ);
+    detailGeos.push(termRoof);
+    const terminalGlass = new THREE.BoxGeometry(0.24, 3.2, termD - 3);
+    paint(terminalGlass, 0x2f4654);
+    terminalGlass.translate(termX - termW / 2 - 0.08, airY + 3.4, termZ);
+    detailGeos.push(terminalGlass);
+    const canopy = new THREE.BoxGeometry(5.5, 0.3, termD * 0.7);
+    paint(canopy, 0xd0cabb);
+    canopy.translate(termX - termW / 2 - 2.6, airY + 4.9, termZ);
+    detailGeos.push(canopy);
+
+    const tower = new THREE.BoxGeometry(9, 26, 9);
+    paint(tower, 0xcac6bb);
+    tower.translate(AIRPORT.cx + 58, airY + 13, AIRPORT.cz + 62);
+    detailGeos.push(tower);
+    buildings.push({
+      minX: AIRPORT.cx + 58 - 4.7, maxX: AIRPORT.cx + 58 + 4.7,
+      minZ: AIRPORT.cz + 62 - 4.7, maxZ: AIRPORT.cz + 62 + 4.7,
+      height: airY + 26, cx: AIRPORT.cx + 58, cz: AIRPORT.cz + 62, baseY: AIRPORT.height,
+    });
+    const cab = new THREE.CylinderGeometry(5.4, 4.4, 3.2, 12);
+    paint(cab, 0x374b55);
+    cab.translate(AIRPORT.cx + 58, airY + 27.5, AIRPORT.cz + 62);
+    detailGeos.push(cab);
+    const cabRoof = new THREE.CylinderGeometry(5.8, 5.8, 0.4, 12);
+    paint(cabRoof, 0xbfc3c4);
+    cabRoof.translate(AIRPORT.cx + 58, airY + 29.3, AIRPORT.cz + 62);
+    detailGeos.push(cabRoof);
+
+    // windsock by the runway threshold
+    const pole = new THREE.CylinderGeometry(0.08, 0.1, 5.5, 6);
+    paint(pole, 0x8a8f92);
+    pole.translate(rw.maxX + 4, airY + 2.75, rw.minZ + 4);
+    detailGeos.push(pole);
+    const sock = new THREE.ConeGeometry(0.55, 2.2, 8, 1, true);
+    sock.rotateZ(-Math.PI / 2);
+    paint(sock, 0xe8722b);
+    sock.translate(rw.maxX + 5.2, airY + 5.2, rw.minZ + 4);
+    detailGeos.push(sock);
+
+    // runway edge lights
+    for (let z = rw.minZ + 4; z <= rw.maxZ - 4; z += 12) {
+      for (const x of [rw.minX + 0.6, rw.maxX - 0.6]) {
+        const light = new THREE.BoxGeometry(0.35, 0.16, 0.35);
+        paint(light, 0xffe6b0);
+        light.translate(x, airY + 0.12, z);
+        detailGeos.push(light);
+      }
+    }
+  }
+
   // road markings
   const white = 0xf2efe6;
   const yellow = 0xe8c35c;
@@ -993,11 +1281,13 @@ export function buildCity(scene, renderer, aniso) {
     // dashes along north-south roads
     for (let z = -dashEnd; z <= dashEnd; z += 9) {
       if (Math.abs(z - CITY.pitch * Math.round(z / CITY.pitch)) < 11) continue;
+      if (inDistrictCore(line, z)) continue;
       markingGeos.push(quad(0.16, 3.4, line, z, yellow));
     }
     // dashes along east-west roads
     for (let x = -dashEnd; x <= dashEnd; x += 9) {
       if (Math.abs(x - CITY.pitch * Math.round(x / CITY.pitch)) < 11) continue;
+      if (inDistrictCore(x, line)) continue;
       markingGeos.push(quad(3.4, 0.16, x, line, yellow));
     }
   }
@@ -1006,10 +1296,10 @@ export function buildCity(scene, renderer, aniso) {
       const x0 = i * CITY.pitch;
       const z0 = j * CITY.pitch;
       for (const s of [-5, -3, -1, 1, 3, 5]) {
-        markingGeos.push(quad(1.05, 2.7, x0 + s, z0 - 9.6, white));
-        markingGeos.push(quad(1.05, 2.7, x0 + s, z0 + 9.6, white));
-        markingGeos.push(quad(1.05, 2.7, x0 - 9.6, z0 + s, white, Math.PI / 2));
-        markingGeos.push(quad(1.05, 2.7, x0 + 9.6, z0 + s, white, Math.PI / 2));
+        if (!inDistrictCore(x0 + s, z0 - 9.6)) markingGeos.push(quad(1.05, 2.7, x0 + s, z0 - 9.6, white));
+        if (!inDistrictCore(x0 + s, z0 + 9.6)) markingGeos.push(quad(1.05, 2.7, x0 + s, z0 + 9.6, white));
+        if (!inDistrictCore(x0 - 9.6, z0 + s)) markingGeos.push(quad(1.05, 2.7, x0 - 9.6, z0 + s, white, Math.PI / 2));
+        if (!inDistrictCore(x0 + 9.6, z0 + s)) markingGeos.push(quad(1.05, 2.7, x0 + 9.6, z0 + s, white, Math.PI / 2));
       }
     }
   }
@@ -1053,8 +1343,9 @@ export function buildCity(scene, renderer, aniso) {
   const leafColors = ['#557a3c', '#63854a', '#486d36', '#6d8a4a', '#3f6233'];
   const trunkColor = new THREE.Color(0xffffff);
   treeSpots.forEach((t, i) => {
+    t.instIndex = i;
     dummy.position.set(t.x, t.y, t.z);
-    dummy.rotation.set(0, rng.range(0, Math.PI * 2), 0);
+    dummy.rotation.set(0, t.rotY, 0);
     dummy.scale.setScalar(t.scale);
     dummy.updateMatrix();
     trunkMesh.setMatrixAt(i, dummy.matrix);
@@ -1091,6 +1382,7 @@ export function buildCity(scene, renderer, aniso) {
     lampSpots.length
   );
   lampSpots.forEach((l, i) => {
+    l.instIndex = i;
     dummy.position.set(l.x, l.y, l.z);
     dummy.rotation.set(0, l.rot, 0);
     dummy.scale.setScalar(1);
@@ -1101,6 +1393,66 @@ export function buildCity(scene, renderer, aniso) {
   poleMesh.instanceMatrix.needsUpdate = true;
   headMesh.instanceMatrix.needsUpdate = true;
   scene.add(poleMesh, headMesh);
+
+  /* -------- destructible props -------- */
+  const broken = [];
+  const propDummy = new THREE.Object3D();
+  const tmpTilt = new THREE.Quaternion();
+  const tmpSpin = new THREE.Quaternion();
+
+  function applyProp(prop) {
+    const ease = 1 - (1 - prop.fallT) * (1 - prop.fallT);
+    const tilt = ease * (Math.PI / 2 - 0.06);
+    const dirX = prop.fallX || 0;
+    const dirZ = prop.fallZ || 1;
+    const axis = new THREE.Vector3(dirZ, 0, -dirX);
+    if (axis.lengthSq() < 1e-5) axis.set(1, 0, 0);
+    axis.normalize();
+    tmpTilt.setFromAxisAngle(axis, tilt);
+    tmpSpin.setFromAxisAngle(new THREE.Vector3(0, 1, 0), prop.type === 'tree' ? prop.rotY : prop.rot);
+    propDummy.position.set(prop.x, prop.y, prop.z);
+    propDummy.quaternion.copy(tmpTilt).multiply(tmpSpin);
+    propDummy.scale.setScalar(prop.type === 'tree' ? prop.scale : 1);
+    propDummy.updateMatrix();
+    if (prop.type === 'tree') {
+      trunkMesh.setMatrixAt(prop.instIndex, propDummy.matrix);
+      leafMesh.setMatrixAt(prop.instIndex, propDummy.matrix);
+      trunkMesh.instanceMatrix.needsUpdate = true;
+      leafMesh.instanceMatrix.needsUpdate = true;
+    } else {
+      poleMesh.setMatrixAt(prop.instIndex, propDummy.matrix);
+      headMesh.setMatrixAt(prop.instIndex, propDummy.matrix);
+      poleMesh.instanceMatrix.needsUpdate = true;
+      headMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  const props = {
+    obstacles,
+    treeSpots,
+    lampSpots,
+    broken,
+    breakProp(obstacle, dirX = 0, dirZ = 1) {
+      if (!obstacle || !obstacle.breakable || obstacle.dead) return false;
+      obstacle.dead = true;
+      const prop = obstacle.prop;
+      prop.dead = true;
+      prop.falling = true;
+      prop.fallT = 0;
+      const d = Math.hypot(dirX, dirZ) || 1;
+      prop.fallX = dirX / d;
+      prop.fallZ = dirZ / d;
+      broken.push(prop);
+      return true;
+    },
+    update(dt) {
+      for (const p of broken) {
+        if (p.fallT >= 1) continue;
+        p.fallT = Math.min(1, p.fallT + dt * 2.6);
+        applyProp(p);
+      }
+    },
+  };
 
   /* -------- distant skyline -------- */
   const skylineGeos = [];
@@ -1131,9 +1483,11 @@ export function buildCity(scene, renderer, aniso) {
     treeSpots,
     lampSpots,
     obstacles,
+    props,
     groundHeightAt,
     terrainHeightAt,
     blockElevation,
     park: PARK,
+    airport: AIRPORT,
   };
 }

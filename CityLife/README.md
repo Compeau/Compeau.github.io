@@ -1,8 +1,8 @@
 # Grand Theft Andrew
 
 A small browser-based 3D city sandbox. Walk around a procedural city full of
-traffic, parked cars and pedestrians, then get into any car and drive. There is
-no goal.
+traffic, parked cars and pedestrians, then get into any car and drive — or head
+to the airport and fly a plane. There is no goal.
 
 Built with Three.js. Everything runs locally — no accounts, no network calls,
 no build step.
@@ -48,7 +48,7 @@ On foot:
 | `Space` | Jump |
 | Mouse drag | Look around |
 | Mouse wheel | Zoom |
-| `E` | Get into the nearest car |
+| `E` | Get into the nearest car or plane |
 | `R` | Respawn at the start |
 | `M` | Mute / unmute |
 
@@ -60,9 +60,21 @@ Driving:
 | `A` / `D` | Steer |
 | `SPACE` | Turbo (hold) |
 | `Q` | Handbrake |
-| `H` | Horn |
+| `H` | Horn (hold to keep sounding) |
 | `E` | Get out (the car stays where you leave it) |
 | `R` | Reset the car onto the nearest road |
+| `M` | Mute / unmute |
+
+Flying:
+
+| Key | Action |
+| --- | --- |
+| `W` / `S` | Throttle up / down |
+| `A` / `D` | Steer, bank in the air |
+| `SPACE` | Climb (after takeoff speed) |
+| `Shift` | Descend |
+| `E` | Get out, once landed |
+| `R` | Reset the plane to the runway |
 | `M` | Mute / unmute |
 
 ## What's in the box
@@ -72,22 +84,30 @@ Driving:
   generated buildings.
 - Rolling hills: each neighbourhood sits on its own terrace, and the streets
   between them turn into ramps you can drive, slide and jump over.
-- A big grassy park district in place of nine city blocks: lawns, tree-lined
-  footpaths, benches, flower shrubs, and a fountain pond at its centre.
-- 600 cars: parked cars plus live AI traffic that follows the road grid.
+- A big grassy park district in place of nine city blocks: open lawns with no
+  roads through them, scattered trees, benches, flower shrubs, and a fountain
+  pond at its centre.
+- An airport district with a runway, apron, hangar, terminal, control tower,
+  windsock and four flyable planes. Hold `W` to build speed, then `SPACE` to
+  take off.
+- 600 cars (including sports cars and convertibles): parked cars plus live AI
+  traffic that follows the road grid.
 - 672 pedestrians walking the sidewalks.
 - On-foot character with camera orbit, sprinting and collisions.
 - Arcade driving with acceleration, steering, handbrake slides and collisions
   against buildings, cars, trees and street furniture.
+- Trees and street lamps are destructible: hit one hard enough with a car and it
+  topples over and stops blocking you.
 - Hold `SPACE` for turbo: a much higher top speed and a harder launch.
 - Impact physics: ram other cars to send them bouncing and hopping, and clip
   pedestrians to launch them tumbling through the air. Both scale with speed.
-- Crash sounds for car impacts and a scream when a pedestrian is hit.
+- Crash sounds for car impacts, a scream when a pedestrian is hit, and a crunch
+  when trees and lamps are flattened.
 - Three named, red-shirted joyriders start near you. They steal cars (including
   yours), drive aggressively, swerve, ignore traffic rules, bail out, and hunt
   for another car. Their names are random each session.
-- Zoomed local minimap (five blocks across), speedometer, contextual prompts
-  and a synthesized engine/horn.
+- Zoomed local minimap (five blocks across) showing the park and airport,
+  speedometer, contextual prompts and a synthesized engine/horn.
 - Everything is generated at load time — no external assets are downloaded.
 
 ## Notes

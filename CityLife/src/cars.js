@@ -3,7 +3,10 @@ import { mergeGeometries } from 'three/addons/BufferGeometryUtils.js';
 import {
   clamp, damp, wrapPi, headingTo, makeObb, obbOverlap, obbCircleOverlap, obbDistance, obbRadius,
 } from './utils.js';
-import { groundHeightAt, CITY } from './city.js';
+import {
+  groundHeightAt, CITY, isParkBlock, isAirportBlock, isBlockedRoadNode, nearestOpenNode,
+  inDistrictCore,
+} from './city.js';
 
 export const TRAFFIC_DIRS = [
   { x: 0, z: 1, angle: 0, lx: 2.9, lz: 0 },      // north
@@ -16,6 +19,7 @@ const SPECS = {
   sedan: { L: 4.55, W: 1.86, bodyH: 0.60, cabH: 0.47, cabL: 0.44, cabZ: -0.05, wheel: 0.35 },
   hatch: { L: 4.05, W: 1.79, bodyH: 0.57, cabH: 0.51, cabL: 0.53, cabZ: -0.11, wheel: 0.33 },
   sport: { L: 4.35, W: 1.94, bodyH: 0.50, cabH: 0.39, cabL: 0.41, cabZ: -0.04, wheel: 0.34 },
+  sports: { L: 4.45, W: 1.88, bodyH: 0.52, cabH: 0.42, cabL: 0.43, cabZ: -0.05, wheel: 0.34 }, // convertible
   van:   { L: 5.05, W: 2.02, bodyH: 1.00, cabH: 0.58, cabL: 0.56, cabZ: 0.02, wheel: 0.38 },
   taxi:  { L: 4.55, W: 1.86, bodyH: 0.60, cabH: 0.47, cabL: 0.44, cabZ: -0.05, wheel: 0.35 },
 };
@@ -133,6 +137,13 @@ export function createCarMesh(type, bodyColor) {
   if (type === 'van') {
     geos.push(box(W * 0.86, 0.06, L * 0.34, 0, roofY + 0.1, -L * 0.18, '#9a9d9c'));
   }
+  if (type === 'sports') {
+    // convertible: soft top and exposed door frames
+    const softTop = new THREE.CylinderGeometry(1.15, 0.25, 0.7, 8);
+    softTop.rotateZ(Math.PI / 2);
+    softTop.translate(0, roofY - 0.3, L * s.cabZ + cabL * 0.34);
+    geos.push(paintGeo(softTop, '#d9d3c6')); // soft fabric top
+  }
 
   const geo = mergeGeometries(geos, false);
   const mesh = new THREE.Mesh(geo, getCarMaterial());
@@ -149,6 +160,7 @@ function lanePoint(i, j, dir) {
 export class Car {
   constructor(scene, { x, z, heading, type, color, mode = 'parked' }) {
     this.scene = scene;
+    this.kind = 'car';
     this.type = type;
     this.color = color;
     const { mesh, halfW, halfL } = createCarMesh(type, color);
@@ -302,6 +314,7 @@ export class Car {
       const ni = this.nodeI + TRAFFIC_DIRS[dir].x;
       const nj = this.nodeJ + TRAFFIC_DIRS[dir].z;
       if (ni < CITY.nodeMin || ni > CITY.nodeMax || nj < CITY.nodeMin || nj > CITY.nodeMax) return;
+      if (isBlockedRoadNode(ni, nj) || isBlockedRoadNode(this.nodeI, this.nodeJ)) return;
       options.push({ dir, ni, nj, weight });
     };
     push(straight, 0.56);
@@ -314,6 +327,9 @@ export class Car {
       const nj = this.nodeJ + TRAFFIC_DIRS[this.dir].z;
       this.nodeI = clamp(ni, CITY.nodeMin, CITY.nodeMax);
       this.nodeJ = clamp(nj, CITY.nodeMin, CITY.nodeMax);
+      const open = nearestOpenNode(this.nodeI, this.nodeJ);
+      this.nodeI = open.i;
+      this.nodeJ = open.j;
     } else {
       let total = options.reduce((s, o) => s + o.weight, 0);
       let r = Math.random() * total;
@@ -430,6 +446,7 @@ export class Car {
     this.z = clamp(this.z, -edge, edge);
 
     this.resolveCarImpacts(world);
+    this.resolvePropImpacts(world);
 
     vForward = this.vx * fx + this.vz * fz;
     this.speed = vForward;
@@ -492,6 +509,25 @@ export class Car {
       }
 
       other.sync();
+    }
+  }
+
+  /** Drive through (and knock over) trees and street lamps at speed. */
+  resolvePropImpacts(world) {
+    const speed = Math.hypot(this.vx, this.vz);
+    if (speed < 5.5) return;
+    const me = this.obb;
+    for (const o of world.obstacles) {
+      if (!o.breakable || o.dead) continue;
+      if (Math.abs(o.x - this.x) > 7 || Math.abs(o.z - this.z) > 7) continue;
+      if (!obbCircleOverlap(me, o.x, o.z, o.r + 0.25)) continue;
+      const dx = this.vx / (speed || 1);
+      const dz = this.vz / (speed || 1);
+      if (world.breakProp?.(o, dx, dz, speed)) {
+        // A small speed penalty keeps ploughing through furniture weighty.
+        this.vx *= 0.955;
+        this.vz *= 0.955;
+      }
     }
   }
 
@@ -574,6 +610,10 @@ export class Car {
       this.nodeJ = j;
     }
 
+    const open = nearestOpenNode(this.nodeI, this.nodeJ);
+    this.nodeI = open.i;
+    this.nodeJ = open.j;
+
     const p = lanePoint(this.nodeI, this.nodeJ, best);
     this.targetX = p.x;
     this.targetZ = p.z;
@@ -608,8 +648,13 @@ export class Car {
       }
     }
 
+    const breakSpeed = Math.hypot(this.vx, this.vz);
     for (const o of world.obstacles) {
+      if (o.dead) continue;
       if (Math.abs(o.x - x) > 4 || Math.abs(o.z - z) > 4) continue;
+      // Trees and lamps get flattened above a certain speed instead of
+      // stopping the car dead.
+      if (o.breakable && breakSpeed > 5.5) continue;
       if (obbCircleOverlap(me, o.x, o.z, o.r + 0.05)) return true;
     }
     return false;
@@ -649,9 +694,11 @@ export class Car {
 
 export function spawnParkedCars(scene, rng, blocks, avoid) {
   const cars = [];
-  const types = ['sedan', 'sedan', 'sedan', 'hatch', 'hatch', 'sport', 'van', 'taxi'];
+  const types = ['sedan', 'sedan', 'sedan', 'hatch', 'hatch', 'sport', 'sports', 'van', 'taxi'];
 
   for (const block of blocks) {
+    // Parkland and the airport apron have no street parking.
+    if (isParkBlock(block.bi, block.bj) || isAirportBlock(block.bi, block.bj)) continue;
     const edges = [];
     const edgeCount = rng.chance(0.7) ? 1 : 2;
     const pool = [0, 1, 2, 3];
@@ -694,7 +741,7 @@ export function spawnParkedCars(scene, rng, blocks, avoid) {
 
 export function spawnTrafficCars(scene, rng, count, parked, avoid) {
   const cars = [];
-  const types = ['sedan', 'sedan', 'hatch', 'sport', 'van', 'taxi'];
+  const types = ['sedan', 'sedan', 'hatch', 'sport', 'sports', 'van', 'taxi'];
   const all = () => [...parked, ...cars];
 
   let attempts = 0;
@@ -707,12 +754,16 @@ export function spawnTrafficCars(scene, rng, count, parked, avoid) {
     const ni = i + d.x;
     const nj = j + d.z;
     if (ni < CITY.nodeMin || ni > CITY.nodeMax || nj < CITY.nodeMin || nj > CITY.nodeMax) continue;
+    if (isBlockedRoadNode(i, j) || isBlockedRoadNode(ni, nj)) continue;
 
     const aim = lanePoint(i, j, dir);
     const behind = rng.range(10, 43);
     const x = aim.x - d.x * behind;
     const z = aim.z - d.z * behind;
     if (Math.abs(x) > CITY.limit - 5 || Math.abs(z) > CITY.limit - 5) continue;
+    // The road behind a perimeter node can run through the park or across the
+    // runway where the internal streets were removed. Never spawn there.
+    if (inDistrictCore(x, z)) continue;
     if (avoid && Math.hypot(x - avoid.x, z - avoid.z) < 16) continue;
 
     let tooClose = false;

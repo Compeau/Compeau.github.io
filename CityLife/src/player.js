@@ -166,6 +166,7 @@ export class Player {
       if (obbCircleOverlap(car.obb, x, z, r + 0.04)) return true;
     }
     for (const o of world.obstacles) {
+      if (o.dead) continue;
       if (Math.abs(o.x - x) > 2 || Math.abs(o.z - z) > 2) continue;
       const rr = r + o.r;
       if ((o.x - x) ** 2 + (o.z - z) ** 2 < rr * rr) return true;
