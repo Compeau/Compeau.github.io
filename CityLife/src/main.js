@@ -264,6 +264,9 @@ coins.onComplete = () => {
 /* ------------------------------------------------------------------ */
 
 const MAP_SIZE = 320;
+// The minimap canvas is rendered at 1.5x its logical resolution so the
+// larger widget stays as crisp as the old one.
+const MAP_PIXEL_RATIO = 1.5;
 // The minimap is a zoomed, player-centred window: five blocks across.
 const MAP_VIEW = CITY.pitch * 5;
 const MAP_BASE_WORLD = 1100; // metres covered by the pre-rendered base map
@@ -351,6 +354,10 @@ mapBase.height = MAP_BASE_PX;
 function drawMinimap() {
   const focus = currentCar || player;
   const scale = MAP_SIZE / MAP_VIEW; // screen pixels per metre
+
+  // Draw in the original 320-unit coordinate space; the canvas is physically
+  // 480px wide, so everything stays sharp on the larger widget.
+  mapCtx.setTransform(MAP_PIXEL_RATIO, 0, 0, MAP_PIXEL_RATIO, 0, 0);
 
   mapCtx.clearRect(0, 0, MAP_SIZE, MAP_SIZE);
   mapCtx.fillStyle = '#20272d';

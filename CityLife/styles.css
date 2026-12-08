@@ -73,9 +73,9 @@ canvas#scene.dragging { cursor: grabbing; }
   position: absolute;
   top: 22px;
   right: 24px;
-  width: 168px;
-  padding: 8px;
-  border-radius: 16px;
+  width: 252px;
+  padding: 12px;
+  border-radius: 24px;
   background: var(--panel);
   border: 1px solid var(--line);
   backdrop-filter: blur(12px) saturate(1.1);
@@ -83,9 +83,9 @@ canvas#scene.dragging { cursor: grabbing; }
 }
 #minimap {
   display: block;
-  width: 152px;
-  height: 152px;
-  border-radius: 10px;
+  width: 228px;
+  height: 228px;
+  border-radius: 15px;
   background: #1d242b;
 }
 .map-caption {
@@ -462,8 +462,8 @@ kbd {
   .intro-card { padding: 30px 24px 26px; }
   .controls { grid-template-columns: 1fr; gap: 16px; }
   .lede { font-size: 13px; }
-  #minimap-wrap { width: 132px; right: 14px; top: 14px; }
-  #minimap { width: 116px; height: 116px; }
+  #minimap-wrap { width: 198px; right: 14px; top: 46px; }
+  #minimap { width: 174px; height: 174px; }
   .brand { top: 18px; left: 18px; }
   .hintbar { left: 14px; bottom: 14px; max-width: 62vw; font-size: 10px; }
   .speedo { right: 14px; bottom: 14px; width: 156px; }
