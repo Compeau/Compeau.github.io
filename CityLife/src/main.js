@@ -769,6 +769,8 @@ function findNearbyCar() {
 
 function enterCar(car) {
   if (!car || mode !== 'onFoot' || car.mode === 'npc' || car.mode === 'driving') return;
+  // A hijacked traffic car must give up any junction it was queuing for.
+  if (car.releaseClaim) car.releaseClaim();
   currentCar = car;
   world.playerCar = car;
   car.npcTarget = null;

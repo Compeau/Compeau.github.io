@@ -15,6 +15,17 @@ export const TRAFFIC_DIRS = [
   { x: -1, z: 0, angle: -Math.PI / 2, lx: 0, lz: 2.9 }, // west
 ];
 
+/* Traffic junctions are single-file: a car claims the node it is about to
+   cross and holds it until it is clear on the far side. This stops four
+   directions piling into the same box and freezing each other. */
+const intersectionClaims = new Map();
+const CLAIM_KEY = (i, j) => `${i},${j}`;
+const APPROACH = 18;   // start planning / asking for the node this far out
+const STOP_LINE = 11.5; // stop line before the junction box
+const INSIDE = 7.0;     // closer than this and the car is committed
+
+let carSerial = 0;
+
 const SPECS = {
   sedan: { L: 4.55, W: 1.86, bodyH: 0.60, cabH: 0.47, cabL: 0.44, cabZ: -0.05, wheel: 0.35 },
   hatch: { L: 4.05, W: 1.79, bodyH: 0.57, cabH: 0.51, cabL: 0.53, cabZ: -0.11, wheel: 0.33 },
@@ -159,6 +170,26 @@ function lanePoint(i, j, dir) {
   return { x: i * CITY.pitch + d.lx, z: j * CITY.pitch + d.lz };
 }
 
+/** True when the first stretch of a junction's exit lane is free enough. */
+function exitLaneClear(car, nodeI, nodeJ, exitDir, world) {
+  const d = TRAFFIC_DIRS[exitDir];
+  const baseX = nodeI * CITY.pitch + d.lx;
+  const baseZ = nodeJ * CITY.pitch + d.lz;
+  const ex = d.x;
+  const ez = d.z;
+  for (const other of world.cars) {
+    if (other === car) continue;
+    const dx = other.x - baseX;
+    const dz = other.z - baseZ;
+    if (Math.abs(dx) > 19 || Math.abs(dz) > 19) continue;
+    const along = dx * ex + dz * ez;
+    if (along < 1.5 || along > 15) continue;
+    const side = dz * ex - dx * ez;
+    if (Math.abs(side) < 2.7) return false;
+  }
+  return true;
+}
+
 export class Car {
   constructor(scene, { x, z, heading, type, color, mode = 'parked' }) {
     this.scene = scene;
@@ -204,6 +235,12 @@ export class Car {
     this.targetZ = z;
     this.baseSpeed = 9;
 
+    this.serial = ++carSerial;
+    this.claim = null;
+    this.pending = null;
+    this.stuckTime = 0;
+    this.claimCooldown = 0;
+
     this.sync();
   }
 
@@ -227,6 +264,10 @@ export class Car {
   }
 
   setPose(x, z, heading) {
+    this.releaseClaim();
+    this.pending = null;
+    this.claimCooldown = 0;
+    this.stuckTime = 0;
     this.x = x;
     this.z = z;
     this.prevX = x;
@@ -250,7 +291,12 @@ export class Car {
 
   /* ---------------------------------------------------------------- */
   updateTraffic(dt, world) {
-    if (this.mode !== 'traffic') return;
+    if (this.mode !== 'traffic') {
+      this.releaseClaim();
+      return;
+    }
+
+    this.claimCooldown = Math.max(0, this.claimCooldown - dt);
 
     const dxT = this.targetX - this.x;
     const dzT = this.targetZ - this.z;
@@ -273,22 +319,88 @@ export class Car {
       if (ahead > 0 && ahead < 10 && Math.abs(side) < 1.7) wanted = 0;
     }
 
+    let nearestAhead = Infinity;
     for (const other of world.cars) {
       if (other === this) continue;
-      if (other.mode === 'driving') {
-        // treat the player's car as solid
-      }
       const dx = other.x - this.x;
       const dz = other.z - this.z;
-      if (Math.abs(dx) > 13 || Math.abs(dz) > 13) continue;
+      if (Math.abs(dx) > 14 || Math.abs(dz) > 14) continue;
       const ahead = dx * fx + dz * fz;
       if (ahead <= 0.5) continue;
       const side = dx * rx + dz * rz;
-      const clearance = other.mode === 'parked' ? 1.25 : 2.35;
-      if (ahead < 10.5 && Math.abs(side) < clearance) {
-        wanted = Math.min(wanted, ahead < 5.5 ? 0 : (ahead - 5.5) * 1.6);
+
+      // Only queue behind traffic that is travelling our way. Oncoming or
+      // crossing cars are handled by the junction claim; treating them as
+      // obstacles makes two cars meet nose-to-nose and freeze forever.
+      if (other.mode !== 'parked') {
+        const dot = fx * Math.sin(other.heading) + fz * Math.cos(other.heading);
+        if (dot < 0.35) continue;
+      }
+
+      const clearance = other.mode === 'parked' ? 1.3 : 2.5;
+      if (ahead < 13 && Math.abs(side) < clearance) {
+        if (ahead < nearestAhead) nearestAhead = ahead;
+        const stopGap = other.mode === 'parked' ? 2.6 : 5.2;
+        const free = ahead - stopGap;
+        wanted = Math.min(wanted, free <= 0 ? 0 : free * 1.55);
       }
     }
+
+    // --- Junction right-of-way -------------------------------------
+    const nodeX = this.nodeI * CITY.pitch;
+    const nodeZ = this.nodeJ * CITY.pitch;
+    const lane = TRAFFIC_DIRS[this.dir];
+    // Positive while still approaching, negative once past the node.
+    const along = (nodeX - this.x) * lane.x + (nodeZ - this.z) * lane.z;
+    const nodeKey = CLAIM_KEY(this.nodeI, this.nodeJ);
+
+    // A car stuck behind the queue leader gains nothing from holding the
+    // junction and would only starve the cross street.
+    if (this.claim && this.claim.key === nodeKey && along > INSIDE && nearestAhead < 8) {
+      this.releaseClaim();
+    }
+
+    if (!this.pending && along > -4 && along < APPROACH) {
+      this.pending = this.planNext(world);
+    }
+
+    if (along > -4 && along < APPROACH + 2) {
+      if (this.claimCooldown <= 0 && intersectionClaims.get(nodeKey) !== this) {
+        this.acquireClaim();
+      }
+
+      if (intersectionClaims.get(nodeKey) === this && this.pending && along > INSIDE) {
+        if (!exitLaneClear(this, this.nodeI, this.nodeJ, this.pending.dir, world)) {
+          this.releaseClaim();
+          this.claimCooldown = 0.9 + Math.random() * 0.6;
+        }
+      }
+
+      if (intersectionClaims.get(nodeKey) !== this && along > INSIDE) {
+        // Hold at the stop line until the box is ours.
+        wanted = Math.min(wanted, Math.max(0, (along - STOP_LINE) * 1.5));
+      }
+    }
+
+    // Always crawl clear once the nose is in the box, even if traffic is
+    // backed up on the far side. Traffic cars do not physically collide,
+    // so a slow overlap is preferable to a permanent four-way lock.
+    if (this.claim) {
+      const cdx = this.claim.nodeX - this.x;
+      const cdz = this.claim.nodeZ - this.z;
+      const cDist = Math.hypot(cdx, cdz);
+      const cToward = cdx * Math.sin(this.heading) + cdz * Math.cos(this.heading);
+      if (cDist < 12 && cToward < 0 && nearestAhead > 2.6 && wanted < 3.0) {
+        wanted = 3.0;
+      }
+    }
+
+    if (along < INSIDE && along > -2.5 && nearestAhead > 4.0 && wanted < 2.4) {
+      wanted = 2.4;
+    }
+
+    const blocked = wanted < 0.2 && Math.abs(this.speed) < 0.5;
+    this.stuckTime = blocked ? this.stuckTime + dt : 0;
 
     if (this.speed < wanted) this.speed = Math.min(wanted, this.speed + 4.2 * dt);
     else this.speed = Math.max(wanted, this.speed - 13 * dt);
@@ -302,12 +414,17 @@ export class Car {
     this.z += Math.cos(this.heading) * this.speed * dt;
     this.roll = damp(this.roll, clamp(diff, -1, 1) * 0.035 * clamp(this.speed / 10, 0, 1), 4, dt);
 
-    if (distT < 4.4) this.chooseNext();
+    if (distT < 4.4) {
+      this.applyRoute(this.pending || this.planNext(world));
+      this.pending = null;
+    }
 
+    this.trimClaim();
     this.sync();
   }
 
-  chooseNext() {
+  /* Pick the next road at the node, without committing to it yet. */
+  planNext(world) {
     const straight = this.dir;
     const right = (this.dir + 1) % 4;
     const left = (this.dir + 3) % 4;
@@ -324,29 +441,84 @@ export class Car {
     push(left, 0.19);
 
     if (!options.length) {
-      this.dir = (this.dir + 2) % 4;
-      const ni = this.nodeI + TRAFFIC_DIRS[this.dir].x;
-      const nj = this.nodeJ + TRAFFIC_DIRS[this.dir].z;
-      this.nodeI = clamp(ni, CITY.nodeMin, CITY.nodeMax);
-      this.nodeJ = clamp(nj, CITY.nodeMin, CITY.nodeMax);
-      const open = nearestOpenNode(this.nodeI, this.nodeJ);
-      this.nodeI = open.i;
-      this.nodeJ = open.j;
-    } else {
-      let total = options.reduce((s, o) => s + o.weight, 0);
-      let r = Math.random() * total;
-      let chosen = options[0];
-      for (const o of options) {
-        r -= o.weight;
-        if (r <= 0) { chosen = o; break; }
-      }
-      this.dir = chosen.dir;
-      this.nodeI = chosen.ni;
-      this.nodeJ = chosen.nj;
+      const back = (this.dir + 2) % 4;
+      const ni = clamp(this.nodeI + TRAFFIC_DIRS[back].x, CITY.nodeMin, CITY.nodeMax);
+      const nj = clamp(this.nodeJ + TRAFFIC_DIRS[back].z, CITY.nodeMin, CITY.nodeMax);
+      const open = nearestOpenNode(ni, nj);
+      return { dir: back, ni: open.i, nj: open.j };
     }
+
+    // Skip exits that are already queued solid, so cars spread out instead of
+    // all feeding into the same jammed street.
+    if (world) {
+      const clear = options.filter(o => exitLaneClear(this, this.nodeI, this.nodeJ, o.dir, world));
+      if (clear.length && clear.length < options.length) {
+        options.length = 0;
+        for (const o of clear) options.push(o);
+      }
+    }
+
+    let total = options.reduce((s, o) => s + o.weight, 0);
+    let r = Math.random() * total;
+    let chosen = options[0];
+    for (const o of options) {
+      r -= o.weight;
+      if (r <= 0) { chosen = o; break; }
+    }
+    return chosen;
+  }
+
+  applyRoute(choice) {
+    this.dir = choice.dir;
+    this.nodeI = choice.ni;
+    this.nodeJ = choice.nj;
     const p = lanePoint(this.nodeI, this.nodeJ, this.dir);
     this.targetX = p.x;
     this.targetZ = p.z;
+  }
+
+  acquireClaim() {
+    const key = CLAIM_KEY(this.nodeI, this.nodeJ);
+    const nodeX = this.nodeI * CITY.pitch;
+    const nodeZ = this.nodeJ * CITY.pitch;
+    // Drop the previous junction before taking the next one, otherwise a
+    // stale entry keeps an empty box reserved while we drive to the next.
+    if (this.claim && this.claim.key !== key) this.releaseClaim();
+    const owner = intersectionClaims.get(key);
+    if (owner && owner !== this && owner.mode === 'traffic') {
+      const ownerDist = Math.hypot(owner.x - nodeX, owner.z - nodeZ);
+      if (ownerDist < 26) {
+        const myDist = Math.hypot(this.x - nodeX, this.z - nodeZ);
+        const ownerInside = ownerDist < INSIDE;
+        // A jammed car that has not entered yet forfeits its claim.
+        const ownerStuck = owner.stuckTime > 3 && !ownerInside;
+        if (!ownerStuck && (ownerInside || myDist > ownerDist - 3)) return false;
+      }
+    }
+    intersectionClaims.set(key, this);
+    this.claim = { key, nodeX, nodeZ };
+    return true;
+  }
+
+  releaseClaim() {
+    if (this.claim && intersectionClaims.get(this.claim.key) === this) {
+      intersectionClaims.delete(this.claim.key);
+    }
+    this.claim = null;
+  }
+
+  trimClaim() {
+    if (!this.claim) return;
+    const c = this.claim;
+    if (intersectionClaims.get(c.key) !== this) {
+      this.claim = null;
+      return;
+    }
+    const dx = c.nodeX - this.x;
+    const dz = c.nodeZ - this.z;
+    const dist = Math.hypot(dx, dz);
+    const toward = dx * Math.sin(this.heading) + dz * Math.cos(this.heading);
+    if (dist > 26 || toward < -7.5) this.releaseClaim();
   }
 
   /* ---------------------------------------------------------------- */
@@ -589,6 +761,10 @@ export class Car {
 
   /** Snap a knocked traffic car back onto the nearest lane. */
   resumeTraffic() {
+    this.releaseClaim();
+    this.pending = null;
+    this.claimCooldown = 0;
+    this.stuckTime = 0;
     let best = 0;
     let bestDiff = Infinity;
     for (let d = 0; d < 4; d++) {
@@ -663,6 +839,10 @@ export class Car {
   }
 
   resetToRoad() {
+    this.releaseClaim();
+    this.pending = null;
+    this.claimCooldown = 0;
+    this.stuckTime = 0;
     const rx = Math.round(this.x / CITY.pitch) * CITY.pitch;
     const rz = Math.round(this.z / CITY.pitch) * CITY.pitch;
     if (Math.abs(this.x - rx) <= Math.abs(this.z - rz)) {

@@ -113,7 +113,8 @@ and gamepad labels as you play.
   windsock and four flyable planes. Hold `W` to build speed, then `↑` to
   take off.
 - 600 cars (including sports cars and convertibles): parked cars plus live AI
-  traffic that follows the road grid.
+  traffic that follows the road grid, takes turns at junctions and steers away
+  from jammed streets instead of piling into intersections.
 - 100 glowing gold coins hovering over the road grid. Drive or walk through
   one to collect it; the counter at the top of the screen tracks progress, and
   a rotating 3D compass arrow above it points to the nearest uncollected coin
