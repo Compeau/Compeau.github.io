@@ -115,7 +115,9 @@ and gamepad labels as you play.
 - 600 cars (including sports cars and convertibles): parked cars plus live AI
   traffic that follows the road grid.
 - 100 glowing gold coins hovering over the road grid. Drive or walk through
-  one to collect it; the counter at the top of the screen tracks progress.
+  one to collect it; the counter at the top of the screen tracks progress, and
+  a rotating 3D compass arrow above it points to the nearest uncollected coin
+  and shows how far away it is.
 - 672 pedestrians walking the sidewalks.
 - On-foot character with camera orbit, sprinting and collisions.
 - Keyboard, mouse and standard gamepad controls — including analog steering,

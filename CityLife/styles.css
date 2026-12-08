@@ -506,6 +506,56 @@ kbd {
   38% { transform: translateX(-50%) scale(1.11); border-color: rgba(255, 226, 140, 0.9); }
   100% { transform: translateX(-50%) scale(1); }
 }
+
+/* 3D nearest-coin compass */
+.compass {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  width: 86px;
+  height: 86px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.compass-dist {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(14, 18, 23, 0.72);
+  border: 1px solid rgba(255, 198, 61, 0.3);
+  color: #ffd36a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.compass.visible .compass-dist { opacity: 1; }
+.compass.switch .compass-dist { animation: compassPing 0.45s ease; }
+@keyframes compassPing {
+  0% { transform: translateX(-50%) scale(1); border-color: rgba(255, 198, 61, 0.3); }
+  40% {
+    transform: translateX(-50%) scale(1.14);
+    border-color: rgba(255, 232, 150, 0.95);
+    box-shadow: 0 0 16px rgba(255, 205, 70, 0.7);
+  }
+  100% { transform: translateX(-50%) scale(1); border-color: rgba(255, 198, 61, 0.3); }
+}
+@media (max-width: 700px) {
+  .compass {
+    top: 96px;
+    left: 18px;
+    width: 74px;
+    height: 74px;
+    transform: none;
+  }
+  .compass-dist { font-size: 9px; padding: 2px 7px; }
+}
 @media (max-width: 700px) {
   .coin-counter {
     top: 60px;

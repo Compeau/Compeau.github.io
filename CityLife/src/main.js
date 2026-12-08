@@ -351,6 +351,189 @@ mapBase.height = MAP_BASE_PX;
   ctx.strokeRect(MAP_BASE_HALF - lim, MAP_BASE_HALF - lim, lim * 2, lim * 2);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Nearest-coin compass                                              */
+/* ------------------------------------------------------------------ */
+
+const compassEl = $('compass');
+const compassDistEl = $('compass-dist');
+const compassScene = new THREE.Scene();
+const compassCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+compassCamera.position.set(0, 0, 3);
+compassCamera.lookAt(0, 0, 0);
+
+const compassFace = new THREE.Mesh(
+  new THREE.CircleGeometry(0.98, 48),
+  new THREE.MeshBasicMaterial({
+    color: 0x0b0f14,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+  })
+);
+compassFace.position.z = -0.22;
+compassScene.add(compassFace);
+
+const compassRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.9, 0.034, 8, 48),
+  new THREE.MeshStandardMaterial({
+    color: 0xffc83d,
+    emissive: 0xff9c1f,
+    emissiveIntensity: 0.45,
+    metalness: 0.7,
+    roughness: 0.3,
+  })
+);
+compassRing.position.z = -0.12;
+compassScene.add(compassRing);
+
+const compassPivot = new THREE.Group();
+compassScene.add(compassPivot);
+
+{
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.12, -0.62);
+  shape.lineTo(0.12, -0.62);
+  shape.lineTo(0.12, 0.12);
+  shape.lineTo(0.34, 0.12);
+  shape.lineTo(0, 0.70);
+  shape.lineTo(-0.34, 0.12);
+  shape.lineTo(-0.12, 0.12);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.16,
+    bevelEnabled: true,
+    bevelThickness: 0.035,
+    bevelSize: 0.028,
+    bevelSegments: 2,
+    steps: 1,
+  });
+  geo.center();
+
+  const arrow = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+    color: 0xffcf4d,
+    emissive: 0xff9c1f,
+    emissiveIntensity: 0.55,
+    metalness: 0.8,
+    roughness: 0.24,
+  }));
+  compassPivot.add(arrow);
+}
+
+compassScene.add(new THREE.AmbientLight(0xffffff, 1.5));
+const compassLight = new THREE.DirectionalLight(0xfff2d0, 2.4);
+compassLight.position.set(-2, 3, 4);
+compassScene.add(compassLight);
+const compassRim = new THREE.DirectionalLight(0xffb055, 1.4);
+compassRim.position.set(2, -2, 3);
+compassScene.add(compassRim);
+
+let compassAngle = 0;
+let compassTarget = null;
+const compassFwd = new THREE.Vector3();
+const compassRight = new THREE.Vector3();
+const compassUp = new THREE.Vector3(0, 1, 0);
+
+function nearestCoin(focus) {
+  let best = null;
+  let bestD2 = Infinity;
+  for (const coin of coins.items) {
+    if (coin.collected) continue;
+    const dx = coin.x - focus.x;
+    const dz = coin.z - focus.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = coin;
+    }
+  }
+  return best;
+}
+
+function pulseCompass() {
+  compassEl.classList.remove('switch');
+  void compassEl.offsetWidth;
+  compassEl.classList.add('switch');
+}
+
+function updateCompass(dt) {
+  if (!started || coins.collected >= coins.total) {
+    compassTarget = null;
+    compassDistEl.textContent = '';
+    compassEl.classList.remove('visible');
+    return;
+  }
+
+  const focus = mode === 'driving' && currentCar ? currentCar : player;
+  const nearest = nearestCoin(focus);
+  if (!nearest) return;
+
+  // Re-scan every coin every frame. The target only moves on to a different
+  // coin once the current one is collected, or when another coin is clearly
+  // closer (a small margin stops two near-equidistant coins flickering).
+  let switched = false;
+  if (!compassTarget || compassTarget.collected) {
+    compassTarget = nearest;
+    switched = true;
+  } else if (nearest !== compassTarget) {
+    const dCur = (compassTarget.x - focus.x) ** 2 + (compassTarget.z - focus.z) ** 2;
+    const dNew = (nearest.x - focus.x) ** 2 + (nearest.z - focus.z) ** 2;
+    if (dNew < dCur - 0.5) {
+      compassTarget = nearest;
+      switched = true;
+    }
+  }
+  if (!compassTarget) return;
+
+  camera.getWorldDirection(compassFwd);
+  compassFwd.y = 0;
+  if (compassFwd.lengthSq() < 1e-6) return;
+  compassFwd.normalize();
+  compassRight.crossVectors(compassFwd, compassUp).normalize();
+
+  const dx = compassTarget.x - focus.x;
+  const dz = compassTarget.z - focus.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const side = (dx * compassRight.x + dz * compassRight.z) / len;
+  const ahead = (dx * compassFwd.x + dz * compassFwd.z) / len;
+  const desired = Math.atan2(side, ahead);
+
+  if (switched) {
+    // Snap straight onto the new coin so the swap is immediately obvious.
+    compassAngle = desired;
+    pulseCompass();
+  } else {
+    compassAngle = dampAngle(compassAngle, desired, 18, dt);
+  }
+  compassPivot.rotation.z = -compassAngle;
+
+  compassDistEl.textContent = `${Math.round(len)} m`;
+  compassEl.classList.add('visible');
+}
+
+function renderCompass() {
+  if (!started || coins.collected >= coins.total) return;
+  const rect = compassEl.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return;
+
+  const x = rect.left;
+  const y = window.innerHeight - rect.bottom;
+  const w = rect.width;
+  const h = rect.height;
+
+  const autoClear = renderer.autoClear;
+  renderer.autoClear = false;
+  renderer.setScissorTest(true);
+  renderer.setScissor(x, y, w, h);
+  renderer.setViewport(x, y, w, h);
+  renderer.clearDepth();
+  renderer.render(compassScene, compassCamera);
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+  renderer.autoClear = autoClear;
+}
+
 function drawMinimap() {
   const focus = currentCar || player;
   const scale = MAP_SIZE / MAP_VIEW; // screen pixels per metre
@@ -836,7 +1019,7 @@ function updateCamera(dt) {
     }
     const angle = car.heading + Math.PI + driveYaw;
     const cp = Math.cos(drivePitch);
-    const dist = (isPlane ? driveDist + 3 : driveDist) + clamp(Math.abs(car.speed) * (isPlane ? 0.08 : 0.05), 0, isPlane ? 5 : 1.1);
+    const dist = isPlane ? driveDist + 3 : driveDist;
     camTarget.set(
       car.x + Math.sin(car.heading) * clamp(car.speed * 0.035, -0.6, 0.9),
       isPlane ? car.y + 1.25 : groundHeightAt(car.x, car.z) + 1.35 + car.hopY,
@@ -852,7 +1035,6 @@ function updateCamera(dt) {
     camera.position.copy(camPos);
     applyShake();
     camera.lookAt(camTarget.x, camTarget.y + 0.25, camTarget.z);
-    fovTarget = 62 + clamp(Math.abs(car.speed) / (isPlane ? 78 : 55), 0, 1) * (isPlane ? 15 : 16);
   } else {
     const target = player.cameraTarget;
     const cp = Math.cos(camPitch);
@@ -991,6 +1173,7 @@ function update(dt) {
   sun.target.updateMatrixWorld();
 
   updateCamera(dt);
+  updateCompass(dt);
   updateHud();
 
   const carSpeed = currentCar ? currentCar.speed : 0;
@@ -1075,6 +1258,7 @@ function frame() {
   if (sky) sky.position.set(camera.position.x, 0, camera.position.z);
 
   renderer.render(scene, camera);
+  renderCompass();
 }
 
 loadingEl.classList.add('done');
@@ -1094,6 +1278,13 @@ window.__game = {
   peds,
   npcs,
   coins,
+  compass: {
+    pivot: compassPivot,
+    nearestCoin,
+    update: updateCompass,
+    render: renderCompass,
+    get target() { return compassTarget; },
+  },
   world,
   pad,
   pollGamepad,
