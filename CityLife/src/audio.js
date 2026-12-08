@@ -101,6 +101,26 @@ export class Sound {
     this.startHorn();
   }
 
+  coin() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes = [988, 1319];
+    notes.forEach((freq, i) => {
+      const t0 = now + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t0);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.085, t0 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(t0);
+      osc.stop(t0 + 0.18);
+    });
+  }
+
   propBreak(intensity = 1) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;

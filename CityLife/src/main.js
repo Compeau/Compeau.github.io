@@ -5,6 +5,7 @@ import { Plane } from './planes.js';
 import { Pedestrians } from './pedestrians.js';
 import { Player } from './player.js';
 import { createNpcs } from './npcs.js';
+import { Coins } from './coins.js';
 import { Sound } from './audio.js';
 import { applyRendererSize, clamp, damp, dampAngle, makeRng } from './utils.js';
 
@@ -232,6 +233,31 @@ const toastEl = $('toast');
 const loadingEl = $('loading');
 const minimap = $('minimap');
 const mapCtx = minimap.getContext('2d');
+
+/* ------------------------------------------------------------------ */
+/*  Coins                                                             */
+/* ------------------------------------------------------------------ */
+
+const coins = new Coins(scene, makeRng(5150));
+const coinEl = $('coin-counter');
+const coinCountEl = $('coin-count');
+
+function updateCoinCounter(pop = false) {
+  coinCountEl.textContent = String(coins.collected);
+  if (!pop) return;
+  coinEl.classList.remove('pop');
+  void coinEl.offsetWidth;
+  coinEl.classList.add('pop');
+}
+updateCoinCounter();
+
+coins.onCollect = () => {
+  updateCoinCounter(true);
+  sound.coin();
+};
+coins.onComplete = () => {
+  toast('ALL 100 COINS COLLECTED!', 3200);
+};
 
 /* ------------------------------------------------------------------ */
 /*  Minimap base                                                      */
@@ -947,6 +973,7 @@ function update(dt) {
   peds.hitTest(currentCar);
   peds.update(dt);
   city.props.update(dt);
+  coins.update(dt, time, coins.focusFor(player, mode === 'driving' ? currentCar : null));
 
   // shadow camera follows the action
   const focus = currentCar || player;
@@ -1025,6 +1052,7 @@ function frame() {
       if (plane.mode !== 'driving') plane.tickImpact(dt, world);
     }
     peds.update(dt);
+    coins.update(dt, time, null);
     updateIdleCamera(dt);
     drawMinimap();
     const focus = player;
@@ -1058,6 +1086,7 @@ window.__game = {
   city,
   peds,
   npcs,
+  coins,
   world,
   pad,
   pollGamepad,

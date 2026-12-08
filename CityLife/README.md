@@ -2,7 +2,8 @@
 
 A small browser-based 3D city sandbox. Walk around a procedural city full of
 traffic, parked cars and pedestrians, then get into any car and drive — or head
-to the airport and fly a plane. There is no goal.
+to the airport and fly a plane. There is no goal, but 100 floating coins are
+scattered along the streets if you feel like collecting them.
 
 Built with Three.js. Everything runs locally — no accounts, no network calls,
 no build step.
@@ -113,6 +114,8 @@ and gamepad labels as you play.
   take off.
 - 600 cars (including sports cars and convertibles): parked cars plus live AI
   traffic that follows the road grid.
+- 100 glowing gold coins hovering over the road grid. Drive or walk through
+  one to collect it; the counter at the top of the screen tracks progress.
 - 672 pedestrians walking the sidewalks.
 - On-foot character with camera orbit, sprinting and collisions.
 - Keyboard, mouse and standard gamepad controls — including analog steering,
@@ -130,7 +133,8 @@ and gamepad labels as you play.
   yours), drive aggressively, swerve, ignore traffic rules, bail out, and hunt
   for another car. Their names are random each session.
 - Zoomed local minimap (five blocks across) showing the park, woodland and
-  airport, speedometer, contextual prompts and a synthesized engine/horn.
+  airport, a coin counter, speedometer, contextual prompts and a synthesized
+  engine/horn.
 - Everything is generated at load time — no external assets are downloaded.
 
 ## Notes
