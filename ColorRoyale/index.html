@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0a0d1f" />
+  <title>COLOR ROYALE — 3D Battle Island</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+    <div id="vignette"></div>
+    <div id="storm-overlay"></div>
+    <div id="damage-flash"></div>
+    <div id="low-health"></div>
+    <div id="storm-warning">STORM DAMAGE // GET TO THE EYE</div>
+    <div id="damage-layer"></div>
+
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="brand-cluster">
+          <div class="brand-mini">COLOR <span>ROYALE</span></div>
+          <div class="mission-panel">
+            <div class="mission-wave">
+              <span class="eyebrow">WAVE</span>
+              <span id="wave-num">1</span>
+              <span class="dim">/</span>
+              <span id="wave-max" class="dim">5</span>
+            </div>
+            <div class="mission-elim">
+              <span class="skull">◆</span>
+              <span class="eyebrow">ELIMS</span>
+              <b id="kill-num">0</b>
+            </div>
+          </div>
+        </div>
+
+        <div class="storm-panel">
+          <div class="storm-head">
+            <span class="storm-dot"></span>
+            <span id="storm-status">STORM EYE</span>
+            <span id="storm-radius" class="storm-radius">84m</span>
+          </div>
+          <div class="storm-track"><div id="storm-fill"></div></div>
+          <div class="storm-hint" id="storm-hint">STORM CLOSING</div>
+        </div>
+
+        <div class="minimap-wrap">
+          <canvas id="minimap" width="360" height="360"></canvas>
+          <div class="map-ring"></div>
+          <div class="map-label">ISLE // 01</div>
+        </div>
+      </div>
+
+      <div id="killfeed"></div>
+
+      <div id="reticle">
+        <span class="ret-dot"></span>
+        <span class="ret-line ret-top"></span>
+        <span class="ret-line ret-right"></span>
+        <span class="ret-line ret-bottom"></span>
+        <span class="ret-line ret-left"></span>
+      </div>
+      <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+
+      <div id="hostile-tag"><span class="hostile-diamond"></span><b id="hostile-count">0</b> HOSTILES</div>
+
+      <div id="banner">
+        <div class="banner-kicker" id="banner-kicker">INCOMING</div>
+        <div class="banner-text" id="banner-text">WAVE 1</div>
+        <div class="banner-sub" id="banner-sub">ELIMINATE ALL HOSTILES</div>
+      </div>
+
+      <div id="pickup-toast"></div>
+
+      <div class="hud-bottom">
+        <div class="vitals-panel">
+          <div class="avatar">
+            <div class="avatar-head"></div>
+            <div class="avatar-body"></div>
+          </div>
+          <div class="vitals-bars">
+            <div class="vital shield-vital">
+              <div class="vital-label"><span class="vital-icon shield-icon">◈</span> SHIELD</div>
+              <div class="vital-track"><div id="shield-fill" class="vital-fill"></div></div>
+              <div id="shield-value" class="vital-value">50</div>
+            </div>
+            <div class="vital health-vital">
+              <div class="vital-label"><span class="vital-icon health-icon">✚</span> HEALTH</div>
+              <div class="vital-track"><div id="health-fill" class="vital-fill"></div></div>
+              <div id="health-value" class="vital-value">100</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="weapon-panel">
+          <div class="weapon-meta">
+            <div id="weapon-name">POP PISTOL</div>
+            <div id="reload-status">&nbsp;</div>
+          </div>
+          <div class="ammo-readout">
+            <span id="ammo-mag">12</span>
+            <span class="ammo-divider">/</span>
+            <span id="ammo-reserve">∞</span>
+          </div>
+          <div id="weapon-slots"></div>
+        </div>
+      </div>
+
+      <div class="help-strip">
+        <span><b>WASD</b> MOVE</span>
+        <span><b>SPACE</b> JUMP</span>
+        <span><b>LMB</b> FIRE</span>
+        <span><b>RMB</b> AIM</span>
+        <span><b>RMB DRAG</b> LOOK</span>
+        <span><b>ARROWS</b> LOOK</span>
+        <span><b>R</b> RELOAD</span>
+        <span><b>1–4</b> WEAPONS</span>
+        <span><b>M</b> AUDIO</span>
+      </div>
+    </div>
+
+    <div id="menu" class="overlay menu-screen">
+      <div class="menu-glow menu-glow-a"></div>
+      <div class="menu-glow menu-glow-b"></div>
+      <div class="menu-scan"></div>
+      <div class="menu-content">
+        <div class="menu-eyebrow"><span class="live-dot"></span> SEASON 01 // COLOR ISLAND</div>
+        <h1 class="logo">COLOR<br /><span>ROYALE</span></h1>
+        <p class="tagline">Loot. Shoot. <em>Outlast the storm.</em></p>
+        <div class="feature-row">
+          <div class="feature"><b>04</b><span>WEAPONS</span></div>
+          <div class="feature"><b>∞</b><span>ARMED NPCS</span></div>
+          <div class="feature"><b>05</b><span>WAVES</span></div>
+        </div>
+        <button id="play-btn" class="cta">
+          <span>DROP IN</span>
+          <small>CLICK TO PLAY</small>
+        </button>
+        <div class="menu-controls">
+          <div class="ctrl"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>MOVE</span></div>
+          <div class="ctrl"><kbd>SPACE</kbd><span>JUMP</span></div>
+          <div class="ctrl"><kbd>LMB</kbd><span>FIRE</span></div>
+          <div class="ctrl"><kbd>RMB</kbd><span>AIM</span></div>
+          <div class="ctrl"><kbd>R</kbd><span>RELOAD</span></div>
+          <div class="ctrl"><kbd>1–4</kbd><span>SWAP GUN</span></div>
+        </div>
+        <p class="menu-tip">TIP // Use cover, swap weapons instead of reloading, and stay inside the storm eye.</p>
+      </div>
+      <div class="menu-side">
+        <div class="side-card">
+          <span class="side-kicker">BATTLE ISLAND</span>
+          <h3>THE COLORS<br />HIT DIFFERENT.</h3>
+          <p>Five waves of armed NPCs are dropping into the Color Isle. Take their loot. Keep moving. Beat the storm.</p>
+        </div>
+        <div class="side-stamp">NO <b>BUILD</b><br />ALL <b>FIGHT</b></div>
+      </div>
+      <div class="menu-footer">
+        <span>3D THIRD-PERSON SURVIVAL</span>
+        <span>DESKTOP // MOUSE + KEYBOARD</span>
+        <span>MOUSE LOOK // ESC TO PAUSE</span>
+      </div>
+    </div>
+
+    <div id="pause" class="overlay center-overlay hidden">
+      <div class="modal pause-modal">
+        <div class="modal-kicker">MATCH PAUSED</div>
+        <h2>TAKE A BREATH</h2>
+        <p>Your run is frozen. The storm isn't.<br /><span class="dim">Actually it is. You're safe here.</span></p>
+        <button id="resume-btn" class="cta small"><span>RESUME</span><small>CLICK TO RE-LOCK MOUSE</small></button>
+        <div class="modal-buttons">
+          <button id="restart-pause-btn" class="ghost-btn">RESTART RUN</button>
+          <button id="menu-pause-btn" class="ghost-btn">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="end" class="overlay center-overlay hidden">
+      <div class="confetti" id="confetti"></div>
+      <div class="modal end-modal">
+        <div class="modal-kicker" id="end-kicker">MATCH COMPLETE</div>
+        <h2 id="end-title">ELIMINATED</h2>
+        <p id="end-sub">The storm got the last word.</p>
+        <div class="end-stats">
+          <div class="stat"><span>WAVES</span><b id="stat-wave">0</b></div>
+          <div class="stat"><span>ELIMS</span><b id="stat-kills">0</b></div>
+          <div class="stat"><span>ACCURACY</span><b id="stat-acc">0%</b></div>
+          <div class="stat"><span>TIME</span><b id="stat-time">0:00</b></div>
+        </div>
+        <div class="score-row">
+          <span>SCORE</span>
+          <b id="stat-score">0</b>
+          <small id="best-score">BEST // 0</small>
+        </div>
+        <button id="retry-btn" class="cta small"><span>PLAY AGAIN</span><small>DROP BACK IN</small></button>
+        <button id="menu-end-btn" class="ghost-btn wide">MAIN MENU</button>
+      </div>
+    </div>
+
+    <div id="toast-mute" class="mute-toast">AUDIO MUTED</div>
+  </div>
+  <script type="module" src="js/game.js"></script>
+</body>
+</html>
